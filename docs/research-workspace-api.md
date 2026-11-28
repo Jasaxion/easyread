@@ -40,7 +40,7 @@
 | GET `/{id}` | `{project,workspace_root}`；后者是已授权的项目绝对路径，用于准确解析 AI 文件链接 |
 | POST `/{id}/update` | `{name?,description?}` → `{project}`，不改变目录 |
 | POST `/{id}/delete` | `{}` → `{ok}`；运行中任务需先停止 |
-| GET `/{id}/tree?path=` | 空 path 为完整项目；或 `latex-workspace` 子树；`{entries:[{path,name,kind,size,version}],version}`，路径相对项目根 |
+| GET `/{id}/tree?path=&depth=1` | `depth=1` 仅读取所选目录的直接子项；省略 depth 保留旧版递归接口。空 path 为项目根；或 `latex-workspace` 等子目录；`{entries:[{path,name,kind,size,version}],version}`，路径相对项目根 |
 | GET `/{id}/file?path=` | `{path,version,binary,mime,size,content?}`；文本编辑上限 8 MiB |
 | GET `/{id}/raw?path=` | 原始字节；PDF/安全栅格图像可预览，HTML/SVG 等主动内容作为附件，不作为同源页面运行 |
 | POST `/{id}/files/create` | `{path,kind:file\|directory,content?}`，目标必须不存在 |
@@ -51,7 +51,7 @@
 
 SSH 项目的 `GET /{id}/papers?linked_only=1` 从远端项目的 `.easyread-papers.json` 读取 ID，在部署端解析标题。缺少清单的旧项目使用原元数据；格式错误报错且不覆盖文件。在支持的系统上，完整响应附 `version`；下次带上 `if_version`，若 ID 顺序及本地摘要来源未变，返回 `{unchanged:true,version}`，不重新解析正文。
 
-文件/文件树读取支持可选的性能提示：`/file?path=&if_stamp=` 和 `/tree?path=&if_version=`。普通请求仍返回完整原有数据；匹配时返回 HTTP 200 JSON `{unchanged:true,stamp|version,path?}`，保持认证与 `no-store`，不是 HTTP 304 或公共缓存。文件完整响应可附 `stamp`，它来自已验证的文件描述符元数据，只有读前/读后稳定才可复用；Windows 不提供或采纳 stat-only 提示，保留完整读取以兼容其创建时间语义。草稿未接纳远端版本时不复用远端 stamp，保存仍只使用内容 SHA。目录条目及隐藏文件范围不变。
+文件/文件树读取支持可选的性能提示：`/file?path=&if_stamp=` 和 `/tree?path=&if_version=`。普通请求仍返回完整原有数据；匹配时返回 HTTP 200 JSON `{unchanged:true,stamp|version,path?}`，保持认证与 `no-store`，不是 HTTP 304 或公共缓存。文件完整响应可附 `stamp`，它来自已验证的文件描述符元数据，只有读前/读后稳定才可复用；Windows 不提供或采纳 stat-only 提示，保留完整读取以兼容其创建时间语义。草稿未接纳远端版本时不复用远端 stamp，保存仍只使用内容 SHA。新界面始终使用 `depth=1`，只刷新根目录及当前可见的已展开目录，隐藏文件仍可展开。`if_version` 区分目录和深度；单层读取不会访问未展开的子目录，单个目录仍有 15,000 项保护上限，超限返回 413，不会静默截断。子目录错误在该目录旁显示，不阻止其他文件夹或已打开文件使用。
 
 树 `version` 用于外部变更提示，不是文件写入令牌。写入使用 `/file` 的内容版本。隐藏文件和配置可管理；符号链接在树中显示但不能跟随。工作目录不是对完全权限 Agent 的系统沙箱。
 

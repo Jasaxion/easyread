@@ -13,6 +13,7 @@ import uuid
 from . import WorkspaceError
 
 MAX_TEXT = 8 * 1024 * 1024
+MAX_TREE_ENTRIES = 15000
 # On Windows ctime is creation time, not a reliable change counter. Preserve
 # full reads there, including equal-size edits whose mtime was restored.
 _STAT_HINTS_SUPPORTED = os.name != 'nt'
@@ -307,15 +308,47 @@ def delete(root, path):
     return {"ok": True}
 
 
-def tree(root, path="", *, if_version=None):
+def _children(root, base):
+    """Read one pinned directory, without traversing children or following links."""
+    entries = []
+    try:
+        with directory(base) as fd, os.scandir(fd if fd is not None else base) as children:
+            for child in children:
+                if len(entries) >= MAX_TREE_ENTRIES:
+                    raise WorkspaceError('This directory has more than 15000 direct entries', 413, 'directory_too_large')
+                try:
+                    s = child.stat(follow_symlinks=False)
+                except FileNotFoundError:
+                    continue
+                kind = 'symlink' if stat.S_ISLNK(s.st_mode) else 'directory' if stat.S_ISDIR(s.st_mode) else 'file'
+                rel = (base / child.name).relative_to(root).as_posix()
+                entries.append({'path': rel, 'name': child.name, 'kind': kind, 'size': s.st_size,
+                                'version': f'{s.st_mtime_ns}:{s.st_size}'})
+    except OSError:
+        raise WorkspaceError('Directory changed or cannot be read safely', 409, 'directory_unavailable') from None
+    return sorted(entries, key=lambda e: (e['kind'] != 'directory', e['name'].casefold(), e['name']))
+
+
+def tree(root, path="", *, if_version=None, depth=None):
+    if depth not in (None, 1):
+        raise WorkspaceError('depth must be 1 or omitted')
     base = target(root, path, empty=True, missing=False)
     if not base.is_dir():
         raise WorkspaceError("Expected a directory")
+    if depth == 1:
+        entries = _children(root, base)
+        digest = hashlib.sha256(('depth=1\0' + path + '\0').encode())
+        for entry in entries:
+            digest.update(f"{entry['path']}:{entry['kind']}:{entry['version']}\n".encode())
+        current = digest.hexdigest()
+        if if_version == current:
+            return {'unchanged': True, 'version': current, 'depth': 1}
+        return {'entries': entries, 'version': current, 'depth': 1}
     entries = []
     digest = hashlib.sha256()
     def walk(directory):
         for file in sorted(directory.iterdir(), key=lambda p: (not p.is_dir(), p.name.casefold())):
-            if len(entries) >= 15000:
+            if len(entries) >= MAX_TREE_ENTRIES:
                 raise WorkspaceError("Directory contains too many entries; select a smaller subtree", 413)
             try:
                 s = file.lstat()

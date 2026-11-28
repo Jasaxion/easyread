@@ -20,7 +20,7 @@ function fixture() {
       classList: { add() {}, remove() {}, toggle() {} }, selectedOptions: [{ disabled: false }],
       append(...items) { this.children.push(...items); }, prepend(...items) { this.children.unshift(...items); },
       replaceChildren(...items) { this.children = items; }, setAttribute(name, value) { this[name] = value; },
-      focus() {}, querySelectorAll() { return []; },
+      focus() {}, scrollIntoView() {}, removeAttribute() {}, querySelectorAll() { return []; },
     }, attrs);
   }
   const W = { view: 'project', project: { id: 'one' }, libraryId: 'library',
@@ -36,19 +36,38 @@ function fixture() {
     document: { activeElement: null, addEventListener() {}, createTextNode: text => ({ text }), querySelector: () => el() },
     URL, URLSearchParams, setTimeout: () => 1, clearTimeout() {},
   });
-  for (const name of ['buffers.js', 'files.js', 'latex.js']) vm.runInContext(fs.readFileSync(path.join(scripts, name), 'utf8'), context);
+  for (const name of ['buffers.js', 'file-tree.js', 'files.js', 'latex.js']) vm.runInContext(fs.readFileSync(path.join(scripts, name), 'utf8'), context);
   const F = W.files, L = W.latex;
   const counts = { tree: 0, editor: 0, preview: 0, replace: 0, persist: 0, changed: 0 };
   F.renderTree = () => ++counts.tree; F.renderEditor = () => ++counts.editor;
   F.renderPreview = () => ++counts.preview; F.persist = () => { ++counts.persist; return true; };
   F.editor = { replace: () => ++counts.replace, destroy() {}, setReadOnly() {}, diagnostics() {} };
   L.sourceChanged = () => ++counts.changed;
-  return { W, PR, F, L, requests, counts, stored };
+  return { W, PR, F, L, requests, counts, stored, context };
 }
 
 function activate(PR, F, data = file(), draft) {
   const buffer = new PR.WorkspaceBuffer(data, draft); F.buffers.set(buffer.path, buffer); F.active = buffer; return buffer;
 }
+
+test('mentions browse a folder without recursively reading the project or loading file contents', async () => {
+  const { W, context, requests } = fixture(); W.sessions = { persist() {} }; W.iconButton = W.button;
+  const input = W.$('ws-message');
+  const type = text => { input.value = text; input.selectionStart = input.selectionEnd = text.length; };
+  input.setRangeText = (value, start, end) => type(input.value.slice(0, start) + value + input.value.slice(end));
+  vm.runInContext(fs.readFileSync(path.join(scripts, 'mentions.js'), 'utf8'), context);
+  W.respond = url => {
+    assert.equal(url.pathname, '/tree'); assert.equal(url.searchParams.get('depth'), '1');
+    return url.searchParams.get('path') === '' ? tree([entry('notes', 'directory')]) : tree([entry('notes/plan.md')]);
+  };
+  type('@'); await W.mentions.update();
+  assert.equal(W.$('ws-mentions').children[0].text, 'notes/');
+  W.$('ws-mentions').children[0].onclick(); await turn();
+  assert.equal(input.value, '@notes/'); assert.equal(W.mentions.files.length, 0);
+  W.$('ws-mentions').children[0].onclick();
+  assert.deepEqual(Array.from(W.mentions.files), ['notes/plan.md']); assert.equal(input.value, '');
+  assert.deepEqual(requests.map(r => r.url.searchParams.get('path')), ['', 'notes']);
+});
 
 test('files.refresh: cached tree/file hints skip replacement and preserve dirty text, selection and binary preview', async () => {
   const { W, PR, F, counts, requests } = fixture();
@@ -115,8 +134,9 @@ test('files.refresh: root/subtree caches replace deleted children, do not mix sc
   W.respond = url => {
     const p = url.searchParams.get('path'), hint = url.searchParams.get('if_version');
     if (p === 'latex-workspace') return tree([entry('latex-workspace/main.tex')], 'latex-tree');
-    if (p === '') return hint ? { unchanged: true, version: 'root' } : tree([entry('.git', 'directory'), entry('.git/objects', 'directory')], 'root');
+    if (p === '') return hint ? { unchanged: true, version: 'root' } : tree([entry('.git', 'directory')], 'root');
     if (generation === 3) throw Object.assign(new Error('deleted'), { status: 404 });
+    if (p === '.git') return hint ? { unchanged: true, version: 'git' } : tree([entry('.git/objects', 'directory')], 'git');
     const version = p + generation;
     return hint === version ? { unchanged: true, version } : tree(generation === 1 ? [entry('.git/objects/old')] : [], version);
   };
@@ -133,6 +153,48 @@ test('files.refresh: root/subtree caches replace deleted children, do not mix sc
   assert.equal(F.entries.length, 0); assert.equal(F.expanded.size, 0);
   W.project = { id: 'two' }; await F.refresh();
   assert.equal(requests.at(-1).url.searchParams.has('if_version'), false, 'another project never uses the previous root token');
+});
+
+test('files.refresh: only visible expanded directories are read; one bad directory keeps siblings usable', async () => {
+  const { W, F, requests } = fixture();
+  F.expanded.add('code/.venv'); // A descendant remembered under a collapsed parent.
+  W.respond = url => {
+    assert.equal(url.searchParams.get('depth'), '1');
+    const p = url.searchParams.get('path');
+    if (p === '') return tree([entry('code', 'directory'), entry('notes', 'directory'), entry('root.md')]);
+    if (p === 'code') return tree([entry('code/.venv', 'directory'), entry('code/main.py')]);
+    if (p === 'notes') return tree([entry('notes/plan.md')]);
+    throw Object.assign(new Error('too many direct entries'), { status: 413 });
+  };
+  await F.refresh();
+  assert.deepEqual(requests.map(r => r.url.searchParams.get('path')), ['']);
+  assert.equal(F.entries.length, 3);
+  F.expanded.add('code'); F.expanded.add('notes'); requests.length = 0;
+  await F.refresh();
+  assert.deepEqual(requests.map(r => r.url.searchParams.get('path')), ['', 'code', 'notes', 'code/.venv']);
+  assert.ok(F.entries.some(e => e.path === 'notes/plan.md'));
+  requests.length = 0; await F.refresh();
+  assert.ok(!requests.some(r => r.url.searchParams.get('path') === 'code/.venv'), 'do not repeatedly scan an oversized directory');
+  W.fileTree.retry('code/.venv'); requests.length = 0; await F.refresh();
+  assert.ok(requests.some(r => r.url.searchParams.get('path') === 'code/.venv'));
+  F.expanded.delete('code'); requests.length = 0; await F.refresh();
+  assert.deepEqual(requests.map(r => r.url.searchParams.get('path')), ['', 'notes']);
+  assert.ok(!F.entries.some(e => e.path.startsWith('code/')));
+  W.view = 'latex'; requests.length = 0;
+  W.respond = () => tree([entry('latex-workspace/main.tex')]);
+  await F.refresh();
+  assert.deepEqual(requests.map(r => r.url.searchParams.get('path')), ['latex-workspace']);
+});
+
+test('files.refresh: late child responses cannot resurrect collapsed folders', async () => {
+  const { W, F, requests } = fixture();
+  const wait = deferred(); F.expanded.add('code');
+  W.respond = url => url.searchParams.get('path') === '' ? tree([entry('code', 'directory')]) : wait.promise;
+  const old = F.refresh(); await turn();
+  F.expanded.delete('code'); await F.refresh();
+  wait.resolve(tree([entry('code/obsolete')])); await old;
+  assert.deepEqual(Array.from(F.entries, e => e.path), ['code']);
+  requests.length = 0; await F.refresh(); assert.equal(requests.length, 1);
 });
 
 test('files.refresh: stale overlapping tree responses, changed expansions and navigation cannot poison caches', async () => {

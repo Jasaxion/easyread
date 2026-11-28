@@ -147,7 +147,10 @@ def _dispatch(h, path, query):
         if not action:
             result = {'project': store.get(pid), 'workspace_root': str(root)}
         elif action == 'tree':
-            result = files.tree(root, query.get('path', ''), if_version=query.get('if_version'))
+            if query.get('depth') not in (None, '1'):
+                raise WorkspaceError('depth must be 1 or omitted')
+            result = files.tree(root, query.get('path', ''), if_version=query.get('if_version'),
+                                depth=1 if query.get('depth') == '1' else None)
         elif action == 'file':
             result = files.read(root, query.get('path', ''), if_stamp=query.get('if_stamp'))
         elif action == 'raw':
