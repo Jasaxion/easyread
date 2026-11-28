@@ -4,6 +4,21 @@
   const M = W.mentions = { files: [] };
   let items = [], selected = 0, range = null, seq = 0, cached = [], fetched = 0, cacheKey = "";
   const candidates = entries => entries.filter(entry => ["file", "directory"].includes(entry.kind) && !/^(\.git|\.beads)(\/|$)/.test(entry.path) && !/\.(aux|log|fls|fdb_latexmk|synctex\.gz)$/i.test(entry.path)).map(entry => entry.path + (entry.kind === "directory" ? "/" : ""));
+  const pending = new Map();
+  async function readDirectory(directory) {
+    const key = W.key("mentions:" + directory);
+    if (key === cacheKey && Date.now() - fetched <= 3000) return cached;
+    if (pending.has(key)) return pending.get(key);
+    // A slow SSH listing must not start another request on every keystroke.
+    // Cache only data, never the editor range/selection belonging to a caller.
+    const read = W.api("/tree?" + new URLSearchParams({ path: directory, depth: 1 })).then(tree => {
+      const paths = candidates(tree.entries || []);
+      cached = paths; cacheKey = key; fetched = Date.now();
+      return paths;
+    }).finally(() => pending.delete(key));
+    pending.set(key, read);
+    return read;
+  }
   M.restore = draft => {
     M.files = [...new Set((Array.isArray(draft?.files) ? draft.files : []).filter(path => {
       try { return W.safePath(path) === path; } catch (_) { return false; }
@@ -58,14 +73,11 @@
     range = { from: input.selectionStart - match[1].length - 1, to: input.selectionStart };
     const directory = match[1].includes("/") ? match[1].slice(0, match[1].lastIndexOf("/")) : "";
     if (directory) W.safePath(directory);
-    const key = W.key("mentions:" + directory);
-    if (key !== cacheKey || Date.now() - fetched > 3000) {
-      const tree = await W.api("/tree?" + new URLSearchParams({ path: directory, depth: 1 }));
-      if (request !== seq) return;
-      cached = candidates(tree.entries || []); cacheKey = key; fetched = Date.now();
-    }
+    let listed;
+    try { listed = await readDirectory(directory); }
+    catch (error) { if (request !== seq) return; M.close(); throw error; }
     if (request !== seq) return;
-    const paths = new Set([...cached, ...candidates(W.files?.entries || [])]);
+    const paths = new Set([...listed, ...candidates(W.files?.entries || [])]);
     items = [...paths].filter(path => !M.files.includes(path) && path.toLowerCase().includes(match[1].toLowerCase())).sort((a, b) => a.localeCompare(b)).slice(0, 12);
     selected = 0; render();
   };

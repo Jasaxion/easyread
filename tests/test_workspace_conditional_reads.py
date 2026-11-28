@@ -64,6 +64,46 @@ class ConditionalFilesTest(unittest.TestCase):
         self.assertEqual(files.write(self.root, path.name, 'saved', replaced['version'])['version'],
                          hashlib.sha256(b'saved').hexdigest())
 
+    def test_large_binary_version_is_hashed_with_bounded_reads(self):
+        raw = b'large binary\0' * 180000
+        path = self.root / 'large.bin'; path.write_bytes(raw)
+        opened, sizes = files.open_regular, []
+        @contextmanager
+        def bounded(file):
+            with opened(file) as stream:
+                read = stream.read
+                def track(size):
+                    sizes.append(size)
+                    self.assertLessEqual(size, 1024 * 1024)
+                    return read(size)
+                with patch.object(stream, 'read', side_effect=track): yield stream
+        with patch.object(files, 'MAX_TEXT', 4096), patch.object(files, 'open_regular', side_effect=bounded):
+            result = files.read(self.root, path.name)
+            self.assertEqual(files.version(path), result['version'], 'upload/create version checks also use bounded reads')
+        self.assertGreater(len(sizes), 2)
+        self.assertEqual(result['version'], hashlib.sha256(raw).hexdigest())
+        self.assertEqual(result['size'], len(raw)); self.assertTrue(result['binary'])
+        self.assertNotIn('content', result)
+
+    def test_chunked_read_still_rejects_growth_past_upload_limit(self):
+        path = self.root / 'growing.bin'; path.write_bytes(b'x' * 8192)
+        opened = files.open_regular
+        @contextmanager
+        def grows(file):
+            with opened(file) as stream:
+                read, first = stream.read, True
+                def append_once(size):
+                    nonlocal first
+                    data = read(size)
+                    if first:
+                        first = False
+                        with path.open('ab') as writer: writer.write(b'overflow')
+                    return data
+                with patch.object(stream, 'read', side_effect=append_once): yield stream
+        with patch.object(files, 'MAX_TEXT', 1024), patch.object(files, 'MAX_FILE', 8192), patch.object(files, 'open_regular', side_effect=grows):
+            with self.assertRaises(WorkspaceError) as error: files.read(self.root, path.name)
+        self.assertEqual(error.exception.status, 413)
+
     def test_file_racing_read_has_exact_sha_but_no_reusable_stamp(self):
         path = self.root / 'note.txt'
         path.write_bytes(b'first')
