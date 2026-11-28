@@ -111,7 +111,16 @@ def version(path):
         return None
     if path.is_dir():
         return str(path.stat().st_mtime_ns)
-    return hashlib.sha256(read_bytes(path)).hexdigest()
+    digest, size = hashlib.sha256(), 0
+    with open_regular(path) as stream:
+        if os.fstat(stream.fileno()).st_size > MAX_FILE:
+            raise WorkspaceError('File exceeds size limit', 413)
+        while chunk := stream.read(min(1024 * 1024, MAX_FILE + 1 - size)):
+            size += len(chunk)
+            if size > MAX_FILE:
+                raise WorkspaceError('File exceeds size limit', 413)
+            digest.update(chunk)
+    return digest.hexdigest()
 
 
 def _stat_stamp(info):
@@ -134,16 +143,28 @@ def read(root, path, *, if_stamp=None):
                 return {"path": path, "stamp": before, "unchanged": True}
             # Revalidate the path/open if it changed during the cheap check.
             return read(root, path)
-        raw = stream.read(MAX_FILE + 1)
+        # Text previews are bounded at 8 MiB. Larger files still get an exact
+        # content SHA, but never allocate the entire 200 MiB upload allowance.
+        raw = stream.read(min(MAX_TEXT, MAX_FILE) + 1)
+        size = len(raw)
+        digest = hashlib.sha256(raw)
+        if size > MAX_TEXT:
+            raw = None
+            while size <= MAX_FILE:
+                chunk = stream.read(min(1024 * 1024, MAX_FILE + 1 - size))
+                if not chunk:
+                    break
+                size += len(chunk)
+                digest.update(chunk)
         after = _stat_stamp(os.fstat(stream.fileno()))
-    if len(raw) > MAX_FILE:
+    if size > MAX_FILE:
         raise WorkspaceError('File exceeds size limit', 413)
     mime = mimetypes.guess_type(file.name)[0] or "application/octet-stream"
-    info = {"path": path, "size": len(raw), "mime": mime, "version": hashlib.sha256(raw).hexdigest(), "binary": True}
+    info = {"path": path, "size": size, "mime": mime, "version": digest.hexdigest(), "binary": True}
     # A racing read still has an exact content SHA, but no reusable stat hint.
     if _STAT_HINTS_SUPPORTED and before == after:
         info["stamp"] = before
-    if len(raw) <= MAX_TEXT:
+    if raw is not None:
         try:
             content = raw.decode("utf-8")
             if '\x00' not in content:

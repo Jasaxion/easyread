@@ -69,6 +69,26 @@ test('mentions browse a folder without recursively reading the project or loadin
   assert.deepEqual(requests.map(r => r.url.searchParams.get('path')), ['', 'notes']);
 });
 
+test('mentions coalesce slow listings across keystrokes and discard obsolete errors', async () => {
+  const { W, context, requests } = fixture(); W.sessions = { persist() {} };
+  vm.runInContext(fs.readFileSync(path.join(scripts, 'mentions.js'), 'utf8'), context);
+  const input = W.$('ws-message'), type = text => { input.value = text; input.selectionStart = input.selectionEnd = text.length; };
+  const wait = deferred(); W.respond = () => wait.promise;
+  const callers = [];
+  for (const text of ['@', '@n', '@no', '@not', '@note']) { type(text); callers.push(W.mentions.update()); }
+  assert.equal(requests.length, 1);
+  wait.resolve(tree([entry('note.md')])); await Promise.all(callers);
+  assert.equal(W.$('ws-mentions').children[0].text, 'note.md');
+  await W.mentions.update(); assert.equal(requests.length, 1);
+  W.project = { id: 'two' }; const obsolete = deferred(); W.respond = () => obsolete.promise;
+  type('@o'); const loading = W.mentions.update(); W.mentions.close();
+  obsolete.reject(new Error('old request failed')); await loading;
+  assert.equal(W.$('ws-mentions').hidden, true);
+  W.respond = () => tree([entry('other.md')]); type('@ot'); await W.mentions.update();
+  assert.equal(requests.length, 3, 'failed listings are retried and cache is project-scoped');
+  assert.equal(W.$('ws-mentions').children[0].text, 'other.md');
+});
+
 test('files.refresh: cached tree/file hints skip replacement and preserve dirty text, selection and binary preview', async () => {
   const { W, PR, F, counts, requests } = fixture();
   let remote = file();
