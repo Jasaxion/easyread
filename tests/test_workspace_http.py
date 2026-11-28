@@ -171,6 +171,7 @@ class WorkspaceHTTPTest(unittest.TestCase):
         for route, query, token, condition in (
                 ('file', {'path': 'README.md'}, 'stamp', 'if_stamp'),
                 ('tree', {}, 'version', 'if_version'),
+                ('tree', {'depth': 1}, 'version', 'if_version'),
                 ('latex', {}, 'version', 'if_version')):
             with self.subTest(route=route):
                 status, full_headers, full = self.request(prefix + '/' + route + '?' + urlencode(query))

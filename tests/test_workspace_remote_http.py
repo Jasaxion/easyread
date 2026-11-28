@@ -450,6 +450,24 @@ class WorkspaceRemoteHTTPTest(unittest.TestCase):
         self.assertEqual(manifest.read_text(), '{"papers":')
         self.assertEqual(self.request(prefix)[0], 200, 'the project must still open for repair')
 
+    def test_shallow_tree_is_forwarded_to_remote_worker(self):
+        from easyread.workspaces import files
+        pid, prefix = self.allocated()
+        root = self.remote_root / 'workspace' / pid
+        (root / '.venv').mkdir()
+        for i in range(8): (root / '.venv' / str(i)).touch()
+        (root / 'note.md').write_text('remote note')
+        with patch.object(files, 'MAX_TREE_ENTRIES', 4):
+            self.assertEqual(self.request(prefix + '/tree')[0], 413)
+            status, _, data = self.request(prefix + '/tree?depth=1')
+            self.assertEqual(status, 200, data)
+            self.assertEqual([e['path'] for e in data['entries']], ['.venv', 'note.md'])
+            self.assertTrue(self.request(prefix + '/tree?depth=1&if_version=' + data['version'])[2]['unchanged'])
+            self.assertEqual(self.request(prefix + '/tree?depth=1&path=.venv')[0], 413)
+        self.assertEqual(self.request(prefix + '/tree?depth=2')[0], 400)
+        self.assertEqual(self.request(prefix + '/tree?depth=1&path=../')[0], 400)
+        self.assertFalse((Path(self.tmp.name) / 'workspace' / pid).exists())
+
     def test_delete_confirmed_missing_reference_does_not_touch_local_project(self):
         pid, prefix = self.allocated()
         self.worker.app.workspaces.store.delete(pid)

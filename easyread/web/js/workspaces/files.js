@@ -3,7 +3,8 @@
   const F = W.files = { buffers: new Map(), entries: [], active: null, selected: "", expanded: new Set(), editor: null, preview: false };
   let openSeq = 0, treeSignature = "", uploadTarget = "", previewSeq = 0, previewViewer;
   const clearPreview = () => { ++previewSeq; previewViewer?.destroy(); previewViewer = null; };
-  const autosaveTimers = new Map(), saveRequests = new WeakMap(), fileReads = new WeakMap(), treeReads = new Map();
+  const autosaveTimers = new Map(), saveRequests = new WeakMap(), fileReads = new WeakMap();
+  let treeErrors = new Map();
   let refreshSeq = 0;
   const scope = () => W.view === "latex" ? "latex-workspace" : "";
   const relative = path => scope() ? path.replace(/^latex-workspace\//, "") : path;
@@ -84,48 +85,17 @@
   F.refresh = async () => {
     if (F.importing) return;
     const seq = ++refreshSeq, currentScope = scope(), key = W.key("reads");
-    const expanded = [...F.expanded].sort(), expansion = JSON.stringify(expanded), missing = [];
-    const retained = new Set([JSON.stringify([key, currentScope, currentScope])]);
-    if (!currentScope) expanded.filter(path => /^(\.git|\.beads)(\/|$)/.test(path)).forEach(path => retained.add(JSON.stringify([key, currentScope, path])));
-    for (const cachedKey of treeReads.keys()) if (!retained.has(cachedKey)) treeReads.delete(cachedKey);
+    const expanded = [...F.expanded].sort(), expansion = JSON.stringify(expanded);
     const current = () => seq === refreshSeq && key === W.key("reads") && scope() === currentScope && !F.importing;
     const currentTree = () => current() && expansion === JSON.stringify([...F.expanded].sort());
-    const readTree = async path => {
-      const cacheKey = JSON.stringify([key, currentScope, path]), cached = treeReads.get(cacheKey);
-      try {
-        const tree = await W.api("/tree?" + new URLSearchParams({ path, ...(cached?.version ? { if_version: cached.version } : {}) }));
-        if (!currentTree()) return null;
-        if (tree.unchanged && cached) return cached;
-        treeReads.set(cacheKey, tree); return tree;
-      } catch (error) {
-        if (!currentTree()) return null;
-        treeReads.delete(cacheKey); throw error;
-      }
-    };
-    const tree = await readTree(currentScope);
-    if (!tree) return;
-    const entries = new Map((tree.entries || []).map(entry => [entry.path, entry]));
-    if (!currentScope) {
-      for (const path of expanded) {
-        if (!/^(\.git|\.beads)(\/|$)/.test(path)) continue;
-        try {
-          const subtree = await readTree(path);
-          if (!subtree) return;
-          // Replace this subtree, never merge deleted children back from a cache.
-          for (const name of entries.keys()) if (name.startsWith(path + "/")) entries.delete(name);
-          (subtree.entries || []).forEach(entry => entries.set(entry.path, entry));
-        } catch (error) {
-          if (!currentTree()) return;
-          if (error.status !== 404) throw error;
-          missing.push(path);
-          for (const name of entries.keys()) if (name === path || name.startsWith(path + "/")) entries.delete(name);
-        }
-      }
+    const tree = await W.fileTree.read(currentScope, new Set(expanded), currentTree);
+    if (!tree || !currentTree()) return;
+    for (const path of tree.missing) for (const child of F.expanded) {
+      if (child === path || child.startsWith(path + "/")) F.expanded.delete(child);
     }
-    if (!currentTree()) return;
-    missing.forEach(path => F.expanded.delete(path));
-    F.entries = [...entries.values()];
-    const signature = JSON.stringify(F.entries);
+    if (tree.missing.length) W.store("expanded", [...F.expanded]);
+    F.entries = tree.entries; treeErrors = tree.errors;
+    const signature = JSON.stringify([F.entries, [...treeErrors]]);
     if (signature !== treeSignature) { treeSignature = signature; F.renderTree(); W.latex?.updateFiles(); }
     const buffer = F.active, navigation = openSeq;
     if (!buffer || buffer.saving) return;
@@ -180,8 +150,7 @@
           ++refreshSeq;
           if (F.expanded.has(entry.path)) F.expanded.delete(entry.path); else F.expanded.add(entry.path);
           W.store("expanded", [...F.expanded]); F.renderTree();
-          // Servers may bound Git/Beads internals; expanding requests the lazy subtree.
-          if (F.expanded.has(entry.path) && /^(\.git|\.beads)(\/|$)/.test(entry.path)) await F.refresh();
+          await F.refresh();
         } else if (entry.kind === "symlink") W.error(new Error(PR.t("符号链接不可打开，以免访问工作区之外的文件。")));
         else await F.open(entry.path);
       }, dir ? "folder" : "page");
@@ -192,6 +161,11 @@
       row.ondragstart = event => event.dataTransfer.setData("application/x-easyread-workspace-path", entry.path);
       row.oncontextmenu = event => { event.preventDefault(); F.menu(entry, event); };
       tree.append(row);
+      if (dir && F.expanded.has(entry.path) && treeErrors.has(entry.path)) {
+        const failure = PR.el("div", { class: "ws-tree-error", role: "status" });
+        failure.append(PR.el("span", { text: treeErrors.get(entry.path) }), W.button(PR.t("重试"), () => { W.fileTree.retry(entry.path); return F.refresh(); }));
+        tree.append(failure);
+      }
     });
     if (!tree.children.length) tree.append(W.empty(PR.t("此目录还没有文件")));
     if (focused) [...tree.querySelectorAll("[data-path]")].find(row => row.dataset.path === focused)?.querySelector("button")?.focus({ preventScroll: true });

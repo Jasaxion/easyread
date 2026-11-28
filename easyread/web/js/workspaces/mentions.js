@@ -2,7 +2,8 @@
 (function (PR, W) {
   "use strict";
   const M = W.mentions = { files: [] };
-  let items = [], selected = 0, range = null, seq = 0, cached = [], fetched = 0;
+  let items = [], selected = 0, range = null, seq = 0, cached = [], fetched = 0, cacheKey = "";
+  const candidates = entries => entries.filter(entry => ["file", "directory"].includes(entry.kind) && !/^(\.git|\.beads)(\/|$)/.test(entry.path) && !/\.(aux|log|fls|fdb_latexmk|synctex\.gz)$/i.test(entry.path)).map(entry => entry.path + (entry.kind === "directory" ? "/" : ""));
   M.restore = draft => {
     M.files = [...new Set((Array.isArray(draft?.files) ? draft.files : []).filter(path => {
       try { return W.safePath(path) === path; } catch (_) { return false; }
@@ -30,7 +31,9 @@
     if (!range) return;
     const input = W.$("ws-message");
     if (input.selectionStart !== range.to || input.selectionEnd !== range.to) { M.close(); return; }
-    input.setRangeText("", range.from, range.to, "end");
+    const directory = path.endsWith("/");
+    input.setRangeText(directory ? "@" + path : "", range.from, range.to, "end");
+    if (directory) { W.sessions.persist(); input.focus(); W.run(M.update)(); return; }
     if (!M.files.includes(path)) M.files.push(path);
     M.close(); M.renderChips(); W.sessions.persist(); input.focus();
   }
@@ -53,14 +56,17 @@
     if (!match || input.selectionStart !== input.selectionEnd) { M.close(); return; }
     const request = ++seq;
     range = { from: input.selectionStart - match[1].length - 1, to: input.selectionStart };
-    if (Date.now() - fetched > 3000) {
-      const tree = await W.api("/tree");
+    const directory = match[1].includes("/") ? match[1].slice(0, match[1].lastIndexOf("/")) : "";
+    if (directory) W.safePath(directory);
+    const key = W.key("mentions:" + directory);
+    if (key !== cacheKey || Date.now() - fetched > 3000) {
+      const tree = await W.api("/tree?" + new URLSearchParams({ path: directory, depth: 1 }));
       if (request !== seq) return;
-      cached = (tree.entries || []).filter(entry => entry.kind === "file" && !/^(\.git|\.beads)(\/|$)/.test(entry.path) && !/\.(aux|log|fls|fdb_latexmk|synctex\.gz)$/i.test(entry.path)).map(entry => entry.path);
-      fetched = Date.now();
+      cached = candidates(tree.entries || []); cacheKey = key; fetched = Date.now();
     }
     if (request !== seq) return;
-    items = cached.filter(path => !M.files.includes(path) && path.toLowerCase().includes(match[1].toLowerCase())).sort((a, b) => a.localeCompare(b)).slice(0, 12);
+    const paths = new Set([...cached, ...candidates(W.files?.entries || [])]);
+    items = [...paths].filter(path => !M.files.includes(path) && path.toLowerCase().includes(match[1].toLowerCase())).sort((a, b) => a.localeCompare(b)).slice(0, 12);
     selected = 0; render();
   };
   M.keydown = event => {

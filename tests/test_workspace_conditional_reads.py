@@ -170,6 +170,35 @@ class ConditionalFilesTest(unittest.TestCase):
             files.tree(self.root, '.git', if_version=changed['version'])
         self.assertEqual(error.exception.status, 404)
 
+    def test_shallow_tree_does_not_visit_hidden_or_large_descendants(self):
+        deep = self.root / '.venv/lib'; deep.mkdir(parents=True)
+        (self.root / 'notes').mkdir()
+        (self.root / 'README.md').write_text('read me')
+        for i in range(8): (deep / str(i)).touch()
+        with patch.object(files, 'MAX_TREE_ENTRIES', 3):
+            with self.assertRaises(WorkspaceError): files.tree(self.root)
+            top = files.tree(self.root, depth=1)
+            self.assertEqual([e['path'] for e in top['entries']], ['.venv', 'notes', 'README.md'])
+            self.assertEqual(files.tree(self.root, '.venv', depth=1)['entries'][0]['path'], '.venv/lib')
+            with self.assertRaises(WorkspaceError) as error: files.tree(self.root, '.venv/lib', depth=1)
+            self.assertEqual(error.exception.status, 413)
+        self.assertNotEqual(top['version'], files.tree(self.root)['version'])
+        self.assertTrue(files.tree(self.root, depth=1, if_version=top['version'])['unchanged'])
+        (deep / '0').write_text('a descendant changed')
+        self.assertTrue(files.tree(self.root, depth=1, if_version=top['version'])['unchanged'])
+        (self.root / 'README.md').unlink()
+        self.assertNotIn('unchanged', files.tree(self.root, depth=1, if_version=top['version']))
+        with self.assertRaises(WorkspaceError): files.tree(self.root, '../', depth=1)
+        with self.assertRaises(WorkspaceError): files.tree(self.root, depth=2)
+
+    @unittest.skipIf(os.name == 'nt', 'Symlink fixture needs POSIX')
+    def test_shallow_listing_never_follows_symlinks(self):
+        outside = self.root.parent
+        (self.root / 'link').symlink_to(outside, target_is_directory=True)
+        data = files.tree(self.root, depth=1)
+        self.assertEqual([(e['path'], e['kind']) for e in data['entries']], [('link', 'symlink')])
+        with self.assertRaises(WorkspaceError): files.tree(self.root, 'link', depth=1)
+
 
 class ConditionalLatexTest(unittest.TestCase):
     def setUp(self):
