@@ -1,4 +1,5 @@
 {
+  "未能载入研究空间，请重试。": "Could not load the workspace. Please retry.",
   "已过期的请求（无需答复）": "Expired request (no response needed)",
   "旧请求已失效，不能再提交或取消。请查看当前会话状态；继续时在下方输入框发送新消息，不会自动重发。": "This request has expired and can no longer be answered or cancelled. Check the current session state; to continue, send a new message in the composer below. Nothing is resent automatically.",
   "停止请求已处理，但运行状态仍需核对，请查看会话详情。": "The stop request was processed, but the runtime still needs reconciliation. Check the session details.",

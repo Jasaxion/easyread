@@ -165,11 +165,16 @@ def _dispatch(h, path, query):
                 raise WorkspaceError('refresh must be 0 or 1')
             result = model_catalog.listing(store, pid, query.get('engine'), refresh=query.get('refresh') == '1')
         elif action == 'sessions':
-            result = sessions.listing(pid)
+            if query.get('compact', '0') not in ('0', '1'):
+                raise WorkspaceError('compact must be 0 or 1')
+            result = sessions.listing(pid, compact=query.get('compact') == '1')
         elif len(parts) == 3 and parts[1] == 'sessions':
             result = sessions.get(pid, parts[2])
         elif len(parts) == 4 and parts[1] == 'sessions' and parts[3] == 'updates':
-            result = sessions.updates(pid, parts[2], query.get('after', 0), query.get('limit', 100))
+            if query.get('compact', '0') not in ('0', '1'):
+                raise WorkspaceError('compact must be 0 or 1')
+            result = sessions.updates(pid, parts[2], query.get('after', 0), query.get('limit', 100),
+                                      compact=query.get('compact') == '1')
         elif len(parts) == 4 and parts[1] == 'sessions' and parts[3] == 'history':
             result = sessions.history(pid, parts[2], query.get('before'), query.get('limit', 40))
         elif action in ('beads', 'beads/show'):

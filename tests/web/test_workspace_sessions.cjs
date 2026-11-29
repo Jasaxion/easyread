@@ -45,6 +45,37 @@ test('session-history: cursor upserts, bounded older windows, native goal/turn a
   assert.equal(W.sessionCanStop({ state: 'interrupted' }), true, 'interrupted sessions retain a non-destructive Stop control');
 });
 
+test('compact idle overlays preserve history, receipts and dialogs while updating terminal ownership', () => {
+  const W = load(['session-history.js']);
+  const data = snapshot('a', 10, {pending_requests:[{id:'request',generation:'g',is_blocking:true}],
+    pending_inputs:[{id:'input',status:'queued'}],messages:[{id:'m',role:'user',content:'preserved'}]});
+  const history = new W.SessionHistory(data);
+  history.update({unchanged:true,session:{id:'a',terminal_open:true},next_cursor:10,has_more:false});
+  assert.equal(history.session.pending_requests[0].id,'request');
+  assert.equal(history.session.pending_inputs[0].id,'input');
+  assert.equal(history.session.messages[0].content,'preserved');
+  assert.equal(history.session.terminal_open,true);
+  history.update({unchanged:true,session:{terminal_open:false},next_cursor:9});
+  assert.equal(history.session.terminal_open,true,'late overlays cannot roll back state');
+  history.update({unchanged:true,session:{terminal_open:false},next_cursor:10});
+  assert.equal(history.session.terminal_open,false);
+  assert.equal(history.update({reset:true,next_cursor:1}),false);
+  history.update({session:{id:'a'},pending_requests:[],next_cursor:11});
+  assert.equal(history.session.pending_requests.length,0,'a full update can clear dialogs');
+});
+
+test('Stop hides only with positive Pi release evidence and no remaining work', () => {
+  const W = load(['session-history.js']);
+  const stopped={engine:'pi',state:'interrupted',runtime_release_confirmed:true,pending_requests:[{expired:true}]};
+  assert.equal(W.sessionCanStop(stopped),false);
+  assert.equal(W.sessionCanStop({...stopped,runtime_release_confirmed:false}),true);
+  assert.equal(W.sessionCanStop({...stopped,runtime_release_confirmed:undefined}),true);
+  for(const remaining of [{reconciliation_required:true},{native_active:true},{background_active:true},{queued:true},
+    {pending_count:1},{pending_input_count:1},{pending_requests:[{expired:false}]},{native_queue:{follow_up:1}}]) {
+    assert.equal(W.sessionCanStop({...stopped,...remaining}),true);
+  }
+});
+
 test('sessions: runtime gates and Stop follow HTTP state without losing cross-session drafts', async () => {
   // Plain control properties exercise the real toolbar renderer; transcript/card rendering is outside this test.
   const nodes = new Map(), drafts = new Map(), calls = [], goalOption = { disabled: false };
@@ -62,7 +93,7 @@ test('sessions: runtime gates and Stop follow HTTP state without losing cross-se
   let resolveSend, restart = false, updatesReset = false;
   W.api = async (url, body) => {
     calls.push({ url, body: body && plain(body) });
-    if (url === '/sessions') return { sessions: [snapshot('a').session, snapshot('b').session], engines: [], capabilities };
+    if (url.split('?')[0] === '/sessions') return { sessions: [snapshot('a').session, snapshot('b').session], engines: [], capabilities };
     if (url === '/sessions/a') return snapshot('a');
     if (url === '/sessions/a/goal') return snapshot('a', 11, { goal: body.action === 'clear' ? null : { objective: 'Research this', status: body.action === 'pause' ? 'paused' : 'active' } });
     if (url === '/sessions/a/send') return new Promise(resolve => { resolveSend = resolve; });
@@ -109,7 +140,7 @@ test('sessions: runtime gates and Stop follow HTTP state without losing cross-se
   assert.deepEqual(calls.find(call => call.url.endsWith('/send')).body, { message: 'Research this', files: ['notes.md'], mode: 'goal' });
   drafts.set('message:b', { message: 'B draft', files: ['b.md'], mode: 'chat' });
   await S.select('b'); assert.equal(node('ws-message').value, 'B draft'); assert.deepEqual(W.mentions.files, ['b.md']);
-  await S.poll(); assert.equal(S.history.cursor, 20); assert.ok(calls.some(call => call.url === '/sessions/b/updates?after=10&limit=100'));
+  await S.poll(); assert.equal(S.history.cursor, 20); assert.ok(calls.some(call => call.url === '/sessions/b/updates?after=10&limit=100&compact=1'));
   assert.equal(goalOption.disabled, true, 'refreshed session capability false overrides engine probe true');
   assert.equal(node('ws-steer').hidden, true); assert.equal(node('ws-steer').disabled, true);
   assert.ok(S.items.every(item => !('messages' in item) && !('events' in item) && !('pending_requests' in item)));

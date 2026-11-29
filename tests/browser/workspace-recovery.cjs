@@ -89,9 +89,29 @@ finally:
       {base,key:'easyread-workspaces:'+listing.library_id+':'+info.project+':session',value:info.good});
     const nativeOnly=process.env.WORKSPACE_NATIVE_ONLY==='1';
     let failSessions=!nativeOnly;
-    await page.route(base+prefix+'/sessions',route=>failSessions?route.fulfill({status:409,json:{error:'Invalid Pi message',code:'invalid_transcript'}}):route.continue());
+    await page.route(url=>url.origin===new URL(base).origin&&url.pathname===prefix+'/sessions',route=>failSessions?route.fulfill({status:409,json:{error:'Invalid Pi message',code:'invalid_transcript'}}):route.continue());
+    // A slow/failed project read must not paint the project index as an intermediate screen.
+    let failProject=true, releaseProject;
+    const projectGate=new Promise(resolve=>{releaseProject=resolve;});
+    await page.route(base+prefix,async route=>{
+      if(failProject)return route.fulfill({status:503,json:{error:'Synthetic delayed project'}});
+      await projectGate; await route.continue();
+    });
     await page.goto(base+'/workspaces?project='+info.project);
+    await page.locator('#ws-load-retry').waitFor();
+    assert.equal(await page.locator('#ws-projects').isVisible(),false,'failed entry never falls back to the home screen');
+    failProject=false;
+    const requested=page.waitForRequest(r=>r.url()===base+prefix);
+    await page.locator('#ws-load-retry').click(); await requested;
+    await page.locator('#ws-loading').waitFor();
+    assert.equal(await page.locator('#ws-projects').isVisible(),false,'slow entry shows loading, not home');
+    releaseProject();
+    await page.waitForFunction(id=>PR.workspaces.project?.id===id,info.project);
+    await page.unroute(base+prefix);
+    assert.equal(await page.locator('#ws-loading').isVisible(),false);
     if(nativeOnly) {
+      const home=await context.newPage();await home.goto(base+'/workspaces');
+      await home.locator('#ws-projects').waitFor();await home.close();
       await page.waitForFunction(id=>PR.workspaces.sessions.current?.id===id&&!PR.workspaces.sessions.loadError,info.good);
       const send=async text=>{await page.locator('#ws-message').fill(text);await page.locator('#ws-message').press('Enter');};
       const idle=()=>page.waitForFunction(()=>PR.workspaces.sessions.current?.state==='idle'&&PR.workspaces.sessions.current?.runtime_state==='awake');
@@ -131,6 +151,7 @@ finally:
       await page.waitForFunction(()=>PR.workspaces.sessions.current?.native_queue?.follow_up===0&&!!PR.workspaces.sessions.current?.active_turn_id);
       await page.locator('#ws-cancel').click();
       await page.waitForFunction(()=>PR.workspaces.sessions.current?.runtime_state==='sleeping'&&!PR.workspaces.sessions.current?.native_active);
+      assert.equal(await page.locator('#ws-cancel').isVisible(),false,'confirmed released Pi no longer offers a redundant Stop');
       const stopped=await get(prefix+'/sessions/'+info.good);
       assert.equal(stopped.session.pending_inputs.find(i=>i.message==='never replay this queued input').status,'cleared');
       await page.locator('#ws-message').fill('Preserve this unsent draft');await page.locator('#ws-terminal').click();
@@ -142,7 +163,7 @@ finally:
       await page.waitForFunction(()=>!document.querySelector('#ws-terminal-frames iframe'));
       assert.equal(await page.locator('#ws-message').inputValue(),'Preserve this unsent draft');
       assert.equal(await page.evaluate(()=>PR.workspaces.sessions.current.native_id),info.native_id);assert.deepEqual(errors,[]);
-      console.log(JSON.stringify({passed:true,checks:['agent_settled completes with live RPC process','native dialog before ACK remains answerable','native follow-up and steering delivered','desktop/mobile horizontal controls','queue clear preserves current work','Stop releases same generation','same-ID/path GUI–TUI handoff preserves draft/history']},null,2));
+      console.log(JSON.stringify({passed:true,checks:['slow project entry does not flash the home screen','failed entry retries the same project','agent_settled completes with live RPC process','native dialog before ACK remains answerable','native follow-up and steering delivered','desktop/mobile horizontal controls','queue clear preserves current work','Stop releases same generation','same-ID/path GUI–TUI handoff preserves draft/history']},null,2));
       await context.close();return;
     }
     await page.waitForFunction(()=>!!PR.workspaces.sessions.loadError);

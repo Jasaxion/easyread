@@ -110,7 +110,7 @@
     finally { retrying = false; S.render(); }
   };
   S.refresh = async () => {
-    const before = revision, data = await W.api("/sessions");
+    const before = revision, data = await W.api("/sessions?compact=1");
     if (before === revision) W.sessionTerminal.reconcile(data.sessions || []);
     // List entries remain summaries even when reading legacy server records.
     S.items = (data.sessions || []).map(({ messages, events, pending_requests, ...summary }) => summary);
@@ -293,7 +293,7 @@
       await S.refresh();
       const history = S.history, seq = selectionSeq, before = revision;
       if (!history || selecting || loadingOlder) { S.render(); return; }
-      const data = await W.api(route(S.current.id) + "/updates?" + new URLSearchParams({ after: history.cursor, limit: 100 }));
+      const data = await W.api(route(S.current.id) + "/updates?" + new URLSearchParams({ after: history.cursor, limit: 100, compact: 1 }));
       if (S.history !== history || seq !== selectionSeq || before !== revision) return;
       if (!history.update(data)) { await S.reload(true); return; }
       S.current = history.session; S.loadError = null; pollErrors = 0; nextPoll = 0;

@@ -26,6 +26,8 @@ Zotero 插件、脚本等外部工具接入 EasyRead 时，只依赖本页列出
 
 新的 `/workspaces` 页面及 `/api/workspaces` 接口独立于既有研究探索，继续使用访问 Cookie、Host 白名单与 POST `X-Token`，不改变公开 API v1。项目文件、原生 Agent 会话、文献关联、Git/归档与 LaTeX 编译约定见[研究空间 API](research-workspace-api.md)。项目专属 MCP 使用子进程 stdio，与默认关闭的公开 `/mcp` 独立。SSH 服务器管理使用 `/api/workspaces/servers`，创建项目可指定 `server_id`；远程项目沿用相同项目接口并在远端执行，连接失败不回退本地。详细环境校验、远程内嵌终端、完整文献 API 配置与断线边界见[远程研究空间](remote-workspaces.md)。
 
+阅读器中回答批注、段落重译等任务提交后，浏览器查询 `/api/jobs?pid=` 时同一任务只保持一个在途 GET：前一次结束后正常等待 2 秒，失败时指数退避、最多 30 秒。网络失败不会自动重发创建任务的 POST，不暂停服务端执行或笔记保存。
+
 ## 任务通知摘要（浏览器内部接口）
 
 `GET /api/research/v1/monitor` 保留原 `scope_id/tasks`，新增 `activities` 和当前写令牌 `token`。沿用访问 Cookie、Host 检查及不缓存策略；不需要预先请求 `/api/library`。轮询只复制当前 App 的内存摘要，不扫描文献库、不初始化研究空间、不读取会话历史、不调用模型或远端探测。

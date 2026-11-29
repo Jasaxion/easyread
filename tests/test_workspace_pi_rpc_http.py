@@ -43,6 +43,10 @@ class PiRPCRemoteHTTPTest(unittest.TestCase):
             pid, project = self.allocated()
             record = self.api(project, "/sessions/create", {"engine": "pi"})["session"]
             prefix = project + "/sessions/" + record["id"]
+            compact = self.api(project, "/sessions?compact=1")
+            self.assertNotIn("pending_inputs", compact["sessions"][0])
+            cursor = self.api(prefix, "")["cursor"]
+            self.assertTrue(self.api(prefix, "/updates?compact=1&after=" + str(cursor))["unchanged"])
             catalog = self.api(prefix, "/commands", {})
             self.assertEqual(catalog["adapter"], "pi_rpc")
             self.assertTrue(any(c["name"] == "skill:review" for c in catalog["commands"]))

@@ -357,15 +357,21 @@
   PR.ask = async function (kind, body) {
     const job = await PR.api(base() + "/" + kind, { method: "POST", body });
     PR.emit("job-started", job);
-    const t = setInterval(async () => {
-      const list = (await PR.api("/api/jobs?pid=" + encodeURIComponent(PR.pid))).jobs;
-      const j = list.find((x) => x.id === job.id);
-      if (!j || ["done", "error"].includes(j.state)) {
-        clearInterval(t);
-        await poll();
-        PR.emit("job-finished", j || job);
-      }
-    }, 2000);
+    let delay = 2000, finished = false;
+    const check = async () => {
+      try {
+        const list = (await PR.api("/api/jobs?pid=" + encodeURIComponent(PR.pid))).jobs;
+        const j = list.find((x) => x.id === job.id);
+        if (!j || ["done", "error"].includes(j.state)) {
+          finished = true;
+          await poll();
+          PR.emit("job-finished", j || job);
+        }
+        delay = 2000;
+      } catch (_) { delay = Math.min(delay * 2, 30000); }
+      if (!finished) setTimeout(check, delay);
+    };
+    setTimeout(check, delay);
     return job;
   };
 

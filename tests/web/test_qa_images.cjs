@@ -87,7 +87,7 @@ function workspace() {
     renderSessionRequests() {}, renderConversation() {}, raw: name => '/raw?' + name,
     api: async (url, body) => {
       calls.push({ url, body: body && plain(body) });
-      if (url === '/sessions') return { sessions: ['a', 'b'].map(id => snapshot(id).session), capabilities: {} };
+      if (url.split('?')[0] === '/sessions') return { sessions: ['a', 'b'].map(id => snapshot(id).session), capabilities: {} };
       return snapshot(url.split('/')[2]);
     }
   };
