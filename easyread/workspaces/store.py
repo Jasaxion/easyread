@@ -1,6 +1,7 @@
 """Project identity/metadata and reference-only links to the existing library."""
 from __future__ import annotations
 
+from datetime import datetime
 import json
 import os
 from pathlib import Path
@@ -21,6 +22,18 @@ from . import files, git
 _LOCKS = {}
 _LOCK = threading.RLock()
 _ID = re.compile(r'^[a-z]{20}$')
+
+
+def recency_key(project):
+    """Visits, not edits: legacy projects fall back to their creation time."""
+    for key in ('last_opened', 'created', 'updated'):
+        value = project.get(key)
+        if isinstance(value, str) and value:
+            try:
+                return datetime.fromisoformat(value.replace('Z', '+00:00')).timestamp(), project['id']
+            except (ValueError, OverflowError, OSError):
+                pass
+    return 0, project['id']
 
 
 class _ProjectLock:
@@ -108,7 +121,7 @@ class Store:
                     continue
                 if str(query).casefold() in (item['name'] + ' ' + item['description']).casefold():
                     out.append(item)
-        return sorted(out, key=lambda x: (x.get('updated', ''), x['id']), reverse=True)
+        return sorted(out, key=recency_key, reverse=True)
 
     @staticmethod
     def validate(body):
@@ -190,6 +203,13 @@ class Store:
             shutil.rmtree(root, ignore_errors=True)
             shutil.rmtree(self.meta(pid), ignore_errors=True)
             raise
+
+    def opened(self, pid):
+        with self.lock(pid):
+            project = self.get(pid)
+            project['last_opened'] = now_iso()
+            write_json_atomic(self.meta(pid) / 'project.json', project)
+        return {'last_opened': project['last_opened']}
 
     def update(self, pid, body):
         with self.lock(pid):

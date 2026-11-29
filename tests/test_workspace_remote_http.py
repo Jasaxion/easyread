@@ -468,6 +468,29 @@ class WorkspaceRemoteHTTPTest(unittest.TestCase):
         self.assertEqual(self.request(prefix + '/tree?depth=1&path=../')[0], 400)
         self.assertFalse((Path(self.tmp.name) / 'workspace' / pid).exists())
 
+    def test_opened_is_local_metadata_and_survives_remote_snapshots(self):
+        pid, prefix = self.allocated()
+        worker_store = self.worker.app.workspaces.store
+        before = self.manager.registry.project(pid)
+        stamp = '2026-02-01T00:00:00+00:00'
+        with patch.object(self.manager, 'connection', side_effect=AssertionError('visit added an SSH round trip')), \
+                patch.object(remote, 'now_iso', return_value=stamp):
+            status, _, data = self.request(prefix + '/opened', {})
+        self.assertEqual((status, data), (200, {'last_opened': stamp}))
+        self.assertEqual(self.connections, [])
+        self.assertNotIn('last_opened', worker_store.get(pid), 'no remote project file mutation')
+        self.assertEqual(self.manager.registry.project(pid)['updated'], before['updated'])
+        for route in (prefix, prefix + '/papers?linked_only=1', prefix):
+            self.assertEqual(self.request(route)[0], 200)
+            self.assertEqual(self.manager.registry.project(pid)['last_opened'], stamp)
+        self.assertEqual(self.request(prefix + '/update', {'name': 'Renamed'})[2]['project']['last_opened'], stamp)
+        self.assertEqual(self.request(prefix + '/opened', {'last_opened': 'client-time'})[0], 400)
+        self.assertEqual(self.request(prefix + '/opened', {}, auth=False)[0], 401)
+        token, self.token = self.token, ''
+        self.assertEqual(self.request(prefix + '/opened', {})[0], 403)
+        self.token = token
+        self.assertEqual(self.manager.registry.project(pid)['last_opened'], stamp)
+
     def test_delete_confirmed_missing_reference_does_not_touch_local_project(self):
         pid, prefix = self.allocated()
         self.worker.app.workspaces.store.delete(pid)

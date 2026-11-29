@@ -254,6 +254,36 @@ class WorkspaceHTTPTest(unittest.TestCase):
             status, _, error = self.request(prefix + '/latex/' + operation, {**body, 'pdf': 'old.pdf'})
             self.assertEqual((status, error['code']), (409, 'stale_pdf'))
 
+    def test_opened_is_explicit_server_time_and_does_not_change_updated(self):
+        from easyread.workspaces import store as project_store
+        self.login(); first = self.create(); second = self.create()
+        store = self.app.workspaces.store
+        for pid, day in ((first, '01'), (second, '02')):
+            path = store.meta(pid) / 'project.json'; data = store.get(pid)
+            data.update(created='2026-01-' + day + 'T00:00:00+00:00', updated='2026-01-10T00:00:00+00:00')
+            path.write_text(json.dumps(data))
+        self.assertEqual([p['id'] for p in self.request('/api/workspaces')[2]['projects']], [second, first])
+        prefix = '/api/workspaces/' + first
+        self.assertEqual(self.request(prefix)[0], 200)
+        self.assertEqual(self.request(prefix + '/tree?depth=1')[0], 200)
+        self.assertNotIn('last_opened', store.get(first), 'reads/polls never count as visits')
+        stamp = '2026-01-15T00:00:00+00:00'
+        with patch.object(project_store, 'now_iso', return_value=stamp):
+            self.assertEqual(self.request(prefix + '/opened', {})[2], {'last_opened': stamp})
+        self.assertEqual(store.get(first)['updated'], '2026-01-10T00:00:00+00:00')
+        self.assertEqual([p['id'] for p in self.request('/api/workspaces')[2]['projects']], [first, second])
+        self.request(prefix + '/update', {'name': 'Renamed'})
+        self.assertEqual(store.get(first)['last_opened'], stamp)
+        self.assertEqual(self.request(prefix + '/opened', {'last_opened': 'client-time'})[0], 400)
+        self.assertEqual(self.request(prefix + '/opened', {}, auth=False)[0], 401)
+        self.assertEqual(self.request(prefix + '/opened')[0], 404)
+        token, self.token = self.token, ''
+        self.assertEqual(self.request(prefix + '/opened', {})[0], 403)
+        self.token = token
+        self.assertEqual(store.get(first)['last_opened'], stamp)
+        self.assertGreater(project_store.recency_key({'id': 'a', 'last_opened': '2026-01-01T00:00:00Z'}),
+                           project_store.recency_key({'id': 'b', 'last_opened': '2026-01-01T01:00:00+02:00'}))
+
     def test_session_incremental_routes_auth_and_native_capability_errors(self):
         with patch('easyread.workspaces.codex_protocol.probe', return_value={
                 'app_server': False, 'goal': False, 'steer': False, 'user_input': False}), \
