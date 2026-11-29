@@ -94,10 +94,15 @@ class Remotes(RemoteServers):
             result['capabilities']['terminal'] = {
                 'available': False, 'reason': 'Enable EASYREAD_TERMINAL=1 on the EasyRead deployment to allow remote terminals'}
         with self.registry.locked() as data:
-            project = result['project']
+            project = dict(result['project'])
             existing = data['projects'].get(project.get('id'))
             if not existing or existing['remote']['server_id'] != sid:
                 raise WorkspaceError('Remote project identity mismatch', 502, 'remote_protocol')
+            # Visits belong to this deployment, not the SSH host's metadata.
+            # A later worker snapshot must not erase a just-recorded visit.
+            project.pop('last_opened', None)
+            if existing.get('last_opened'):
+                project['last_opened'] = existing['last_opened']
             result['project'] = self.decorate(project, self.registry.server(sid, data))
             if existing != result['project']:
                 data['projects'][project['id']] = result['project']
@@ -142,6 +147,17 @@ class Remotes(RemoteServers):
             # mutated while its creation still owns the server reservation.
             with self.control(sid):
                 pass
+        if h.command == 'POST' and action == 'opened':
+            if _body(h):
+                raise WorkspaceError('Opening a project accepts an empty object; the server records the time')
+            with self.registry.transaction() as data:
+                current = data['projects'].get(pid)
+                if current is None:
+                    raise WorkspaceError('Remote project not found', 404)
+                current['last_opened'] = now_iso()
+                stamp = current['last_opened']
+            # No extra SSH round trip or worker/Agent startup for visit metadata.
+            return h._json(200, {'last_opened': stamp})
         parts = action.split('/')
         if len(parts) >= 3 and parts[0] == 'sessions' and parts[2] == 'terminal':
             # Worker owner headers and control routes are private, never exposed

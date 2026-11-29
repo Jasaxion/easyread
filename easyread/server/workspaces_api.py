@@ -10,7 +10,7 @@ from urllib.parse import parse_qs, quote, unquote, urlsplit
 
 from ..app import config
 from ..workspaces import WorkspaceError, files, git, archives
-from ..workspaces.store import Store, capabilities
+from ..workspaces.store import Store, capabilities, recency_key
 from . import pwa
 
 PREFIX = '/api/workspaces'
@@ -120,7 +120,7 @@ def _dispatch(h, path, query):
         projects = store.listing(query.get('q', ''))
         if work.remotes:
             projects += work.remotes.registry.listing(query.get('q', ''))
-            projects.sort(key=lambda x: (x.get('updated', ''), x['id']), reverse=True)
+            projects.sort(key=recency_key, reverse=True)
         return h._json(200, {'projects': projects, 'token': h.app.token,
                              'library_id': pwa.library_id(h.app.lib),
                              'capabilities': {**capabilities(), 'latex': latex.capabilities(),
@@ -215,7 +215,11 @@ def _dispatch(h, path, query):
         else:
             image_turn = len(parts) == 4 and parts[1] == "sessions" and parts[3] in ("send", "steer", "follow-up")
             body = _body(h, images=image_turn)
-            if action == 'update':
+            if action == 'opened':
+                if body:
+                    raise WorkspaceError('Opening a project accepts an empty object; the server records the time')
+                result = store.opened(pid)
+            elif action == 'update':
                 result = store.update(pid, body)
             elif action == 'delete':
                 sessions.prepare_export(pid)

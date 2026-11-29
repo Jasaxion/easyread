@@ -1,4 +1,7 @@
 {
+  "最近打开于 {time}": "Opened {time}",
+  "创建于 {time}": "Created {time}",
+  "最近打开时间暂未确认；项目仍可使用。": "The recent visit could not be confirmed; the project is still usable.",
   "未能载入研究空间，请重试。": "Could not load the workspace. Please retry.",
   "已过期的请求（无需答复）": "Expired request (no response needed)",
   "旧请求已失效，不能再提交或取消。请查看当前会话状态；继续时在下方输入框发送新消息，不会自动重发。": "This request has expired and can no longer be answered or cancelled. Check the current session state; to continue, send a new message in the composer below. Nothing is resent automatically.",

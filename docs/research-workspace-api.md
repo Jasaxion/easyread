@@ -38,6 +38,7 @@
 | GET `/`（即前缀本身） | 可选 `?q=` 名称/简介检索；`{projects,capabilities,library_id,token}`。能力探测不调用模型 |
 | POST `/create` | `{name,description,engine:codex\|claude\|pi,server_id?}` → `{project}`；初始化说明文件、Git 与可用的 Beads，错误在 `initialization` 显示 |
 | GET `/{id}` | `{project,workspace_root}`；后者是已授权的项目绝对路径，用于准确解析 AI 文件链接 |
+| POST `/{id}/opened` | `{}` → `{last_opened}`；服务器记录成功进入项目的时间，不接受客户端时间戳，不改 `updated`；SSH 项目只更新部署端访问记录，不启动 SSH/Agent |
 | POST `/{id}/update` | `{name?,description?}` → `{project}`，不改变目录 |
 | POST `/{id}/delete` | `{}` → `{ok}`；运行中任务需先停止 |
 | GET `/{id}/tree?path=&depth=1` | `depth=1` 仅读取所选目录的直接子项；省略 depth 保留旧版递归接口。空 path 为项目根；或 `latex-workspace` 等子目录；`{entries:[{path,name,kind,size,version}],version}`，路径相对项目根 |
@@ -50,6 +51,8 @@
 | POST `/{id}/files/upload?path=` | 请求体为原始字节，最大 200 MiB；不静默覆盖已有文件 |
 
 SSH 项目的 `GET /{id}/papers?linked_only=1` 从远端项目的 `.easyread-papers.json` 读取 ID，在部署端解析标题。缺少清单的旧项目使用原元数据；格式错误报错且不覆盖文件。在支持的系统上，完整响应附 `version`；下次带上 `if_version`，若 ID 顺序及本地摘要来源未变，返回 `{unchanged:true,version}`，不重新解析正文。
+
+项目列表按 `last_opened` 排序，无记录时回退到 `created`（兼容旧数据再回退 `updated`），比较时解析时区。只有成功加载并进入前台的项目页面发送一次 `opened`；切回已加载项目标签也记录，后台轮询及失败载入不记录。SSH worker 返回的项目快照不会覆盖部署端 `last_opened`。这里的 `updated` 保留原项目元数据更新时间含义，不代表全部文件的修改时间。
 
 文件/文件树读取支持可选的性能提示：`/file?path=&if_stamp=` 和 `/tree?path=&if_version=`。普通请求仍返回完整原有数据；匹配时返回 HTTP 200 JSON `{unchanged:true,stamp|version,path?}`，保持认证与 `no-store`，不是 HTTP 304 或公共缓存。文件完整响应可附 `stamp`，它来自已验证的文件描述符元数据，只有读前/读后稳定才可复用；Windows 不提供或采纳 stat-only 提示，保留完整读取以兼容其创建时间语义。草稿未接纳远端版本时不复用远端 stamp，保存仍只使用内容 SHA。`/file` 超过文本预览上限时分块计算完整 SHA，不把整个二进制文件一次装入内存；200 MiB 文件上限、路径边界和修改检测不变。新界面始终使用 `depth=1`，只刷新根目录及当前可见的已展开目录，隐藏文件仍可展开。`if_version` 区分目录和深度；单层读取不会访问未展开的子目录，单个目录仍有 15,000 项保护上限，超限返回 413，不会静默截断。子目录错误在该目录旁显示，不阻止其他文件夹或已打开文件使用。
 

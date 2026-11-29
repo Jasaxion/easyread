@@ -103,7 +103,8 @@
     const query = new URLSearchParams(location.search), id = query.get("project");
     if (!id) {
       await W.projects.refresh();
-      W.$("ws-loading").hidden = true; W.$("ws-projects").hidden = false; return;
+      W.$("ws-loading").hidden = true; W.$("ws-projects").hidden = false;
+      W.projects.watchVisits(); return;
     }
     W.$("ws-back").hidden = false;
     const [data] = await Promise.all([W.request(W.base + "/" + encodeURIComponent(id)), W.projects.refresh()]);
@@ -201,6 +202,7 @@
     ["visibilitychange", "easyread:visibility"].forEach(event => document.addEventListener(event, tick));
     window.addEventListener("pagehide", () => { pageClosed = true; clearTimeout(timer); layoutObserver.disconnect(); });
     window.addEventListener("pageshow", event => { if (event.persisted) { pageClosed = false; layoutObserver.observe(workspace); measureTop(); tick(); } });
+    W.projects.watchVisits();
     timer = setTimeout(tick, 1800);
   }
   W.$("ws-load-retry").onclick = () => location.reload();
