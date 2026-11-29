@@ -60,6 +60,8 @@ Pi GUI uses **resident Pi 1.6+ RPC**. Completion follows native `agent_settled`,
 - Pending input distinguishes **locally recorded, awaiting acknowledgement, queued, delivered, failed and unknown outcomes**. Clear removes only undelivered native queue items. Stop never resends them. Uncertain text, attachments and receipts are retained for manual reconciliation, without automatic retries.
 - Native Pi select/confirm/input/editor requests keep their request identities. Respond and Stop remain usable while submission acknowledgement is outstanding. Human wait and known native settlement do not consume the idle acknowledgement deadline. **Pi 1.6 `session_start` startup-hook dialogs are not supported**: the UI reports the limitation rather than claiming success. Stop, use the native terminal, defer the extension dialog, or use a verified compatible Pi version.
 
+Expired Pi dialogs are folded into history instead of displaying disabled reply/cancel forms. Interrupted sessions expose **Reload session**, preserving the draft. Only an explicit new message continues work; old questions are never replayed. Stop reports whether further runtime reconciliation is still required.
+
 After an unclean restart, an unreleased Pi generation with no owned process handle blocks a replacement writer until an operator reconciles the old process and native records. The service does not guess PIDs, create a replacement conversation or forcibly unlock on retry. The design references Pi WebUI native delivery/queue patterns and T3Code lifecycle/identity boundaries without copying their application stacks.
 
 ### Long-running execution, input and resource lifetime

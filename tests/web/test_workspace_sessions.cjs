@@ -9,7 +9,7 @@ function load(names, W = {}, PR = {}) {
   W.sessionQueue ||= {render(){}};
   W.button ||= (text, onclick) => { const button = {text, onclick}; if (text === '详情') W.details = button; return button; };
   W.modal ||= () => { W.dialog = []; return {append: (...items) => W.dialog.push(...items), showModal(){}}; };
-  const context = vm.createContext({ window: { PR: { t: s => s, ...PR, workspaces: W } }, document: {createTextNode: text => ({text})}, URLSearchParams, URL,
+  const context = vm.createContext({ window: { PR: { t: s => s, toast() {}, ...PR, workspaces: W } }, document: {createTextNode: text => ({text})}, URLSearchParams, URL,
     location: { href: 'http://localhost/workspaces?project=test', origin: 'http://localhost' } });
   for (const name of ['session-capabilities.js', 'session-operations.js', ...names]) vm.runInContext(fs.readFileSync(path.join(scripts, name), 'utf8'), context);
   return W;

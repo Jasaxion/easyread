@@ -85,6 +85,22 @@
       const key = W.requestKey(request), signature = JSON.stringify(request), previous = cards.get(key);
       if (previous?.signature === signature) return;
       previous?.form.remove();
+      if (request.expired && request.kind === "pi_ui") {
+        // Historical prompts are evidence, not disabled forms the reader must
+        // somehow answer before continuing. Keep them available but folded.
+        const form = PR.el("details", { class: "ws-request-card" });
+        form.append(PR.el("summary", { text: PR.t("已过期的请求（无需答复）") }),
+          PR.el("p", { text: request.title || PR.t("请求已过期") }),
+          PR.el("p", { class: "hint", text: PR.t("旧请求已失效，不能再提交或取消。请查看当前会话状态；继续时在下方输入框发送新消息，不会自动重发。") }));
+        if (request.reason || request.message) form.append(PR.el("p", { text: request.reason || request.message }));
+        if (request.options?.length) {
+          const options = PR.el("ul");
+          request.options.forEach(value => options.append(PR.el("li", { text: value })));
+          form.append(options);
+        }
+        if (request.error) form.append(PR.el("p", { class: "err", text: request.error }));
+        cards.set(key, { signature, form }); box.append(form); return;
+      }
       const form = PR.el("form", { class: "ws-request-card" }), fields = PR.el("fieldset");
       const kind = request.kind === "pi_ui" && request.method === "confirm" ? PR.t("需要确认") : request.kind === "approval" ? PR.t("需要批准") : request.kind === "elicitation" ? PR.t("工具请求") : PR.t("需要回答");
       const title = request.title && !/^(item|mcpServer)\//.test(request.title) ? request.title : kind;
