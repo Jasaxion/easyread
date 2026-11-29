@@ -79,8 +79,7 @@
       if (event.isComposing || event.keyCode === 229 || W.sessionCommands.keydown(event) || W.mentions.keydown(event)) return;
       if (event.key === "Enter" && (!event.shiftKey || event.ctrlKey || event.metaKey)) { event.preventDefault(); W.run(() => S.send())(); }
     };
-    W.$("ws-cancel").onclick = W.run(() => S.current && (S.current.terminal_open || W.sessionTerminal.owns(S.current.id)
-      ? W.sessionTerminal.stop() : S.mutate(S.current.id, "cancel", {})));
+    W.$("ws-cancel").onclick = W.run(() => S.stop());
     W.$("ws-steer").onclick = W.run(() => S.send(true));
     ["pause", "resume", "clear"].forEach(action => { W.$("ws-goal-" + action).onclick = W.run(() => S.goal(action)); });
     W.$("ws-history-older").onclick = W.run(S.loadOlder);
@@ -177,6 +176,16 @@
       }
       return data;
     } finally { ++revision; release(); S.render(); }
+  };
+  S.stop = async () => {
+    const session = S.current;
+    if (!session) return;
+    if (session.terminal_open || W.sessionTerminal.owns(session.id)) return W.sessionTerminal.stop();
+    const data = await S.mutate(session.id, "cancel", {});
+    if (!data?.session || S.current?.id !== session.id) return;
+    PR.toast(W.sessionOwnsWork(S.current) || S.current.reconciliation_required
+      ? PR.t("停止请求已处理，但运行状态仍需核对，请查看会话详情。")
+      : PR.t("执行已停止。历史记录保留，不会自动重发。"));
   };
   S.goal = async (action, objective) => {
     if (!S.current || occupied()) return;
@@ -330,7 +339,7 @@
     if (details) note.append(document.createTextNode(" "), W.button(PR.t("详情"), () => {
       const dialog = W.modal(PR.t("会话状态")); dialog.append(PR.el("pre", { text: details })); dialog.showModal();
     }, null, "line"));
-    if (S.loadError || session?.native_sync_warning) {
+    if (S.loadError || session?.native_sync_warning || session?.state === "interrupted") {
       const retry = W.button(PR.t("重新读取会话"), S.retry, "sync", "line");
       retry.disabled = retrying || initializing;
       note.append(document.createTextNode(" "), retry);

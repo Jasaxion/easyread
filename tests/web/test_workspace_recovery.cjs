@@ -5,7 +5,7 @@ const scripts = path.resolve(__dirname, '../../easyread/web/js/workspaces');
 const flush = () => new Promise(resolve => setImmediate(resolve));
 const snapshot = (id, warning) => ({session:{id,native_id:'same-native-'+id,engine:'pi',state:'idle',messages:[{id:'saved',role:'assistant',content:'Saved answer'}],events:[],pending_requests:[],...(warning?{native_sync_warning:warning}:{})},cursor:1,has_more:false});
 function fixture() {
-  const nodes = new Map(), drafts = new Map(), calls = [];
+  const nodes = new Map(), drafts = new Map(), calls = [], notices = [];
   const node = id => {
     if (!nodes.has(id)) nodes.set(id, {value:'',children:[],disabled:false,hidden:false,scrollTop:0,scrollHeight:0,
       set textContent(value) { this.text=value; this.children=[]; }, get textContent() { return this.text||''; },
@@ -19,14 +19,14 @@ function fixture() {
     button:(text,onclick)=>({text,onclick}),renderConversation() {},renderSessionRequests() {},
     sessionCommands:{isLocal:()=>false,resolve:async message=>({message,nativeCommand:false}),init(){},close(){},open(){}},sessionQueue:{render(){}},
     sessionTerminal:{owns:()=>false,init(){},render(){},observe(){},reconcile(){},dispose(){}},
-    sessionImages:{restore(){},payload:()=>[],any:false,pending:false},
+    sessionImages:{restore(){},payload:()=>[],sent(){},any:false,pending:false},
     mentions:{files:[],init(){},restore(value){this.files=value?.files||[];},close(){}},
     api:async(route,body)=>{calls.push({route,body});return W.respond(route,body);}
   };
-  const PR={workspaces:W,t:s=>s,el:(tag,props)=>({...props}),ls:{get:(k,f)=>drafts.get(k)??f}};
+  const PR={workspaces:W,t:s=>s,toast:s=>notices.push(s),el:(tag,props)=>({...props}),ls:{get:(k,f)=>drafts.get(k)??f}};
   const context=vm.createContext({window:{PR},document:{createTextNode:text=>({text})},URLSearchParams});
   for(const name of ['session-capabilities.js','session-operations.js','session-history.js','sessions.js']) vm.runInContext(fs.readFileSync(path.join(scripts,name),'utf8'),context);
-  return {W,S:W.sessions,nodes,node,drafts,calls};
+  return {W,S:W.sessions,nodes,node,drafts,calls,notices};
 }
 
 test('failed session initialization stays local, preserves drafts, and explicitly retries reads only', async()=>{
@@ -67,6 +67,32 @@ test('native warning blocks only affected conversation and clears on same-ID rea
   assert.equal(S.current.native_id,'same-native-bad');assert.equal(S.current.native_sync_warning,undefined);
   assert.equal(node('ws-message').value,'Bad session draft');assert.equal(node('ws-send').disabled,false);
   assert.ok(calls.every(call=>call.body===undefined));
+});
+
+test('released Pi with expired question can reread, stop and explicitly continue the same session',async()=>{
+  const {W,S,node,calls,notices}=fixture();
+  let data=snapshot('released');
+  Object.assign(data.session,{state:'interrupted',runtime_phase:'interrupted',runtime_state:'sleeping',generation:'old-generation',
+    reconciliation_required:false,native_active:false,pending_count:0,pending_input_count:0,submission_pending:false,
+    error:'Pi RPC disconnected; reconcile before explicitly resuming',
+    pending_requests:[{id:'old-question',generation:'old-generation',kind:'pi_ui',method:'select',expired:true,is_blocking:true}]});
+  W.respond=route=>route==='/sessions'?{sessions:[data.session]}:data;
+  await S.init(); node('ws-message').value='Continue with the selected direction'; S.render();
+  assert.equal(node('ws-send').disabled,false);
+  assert.equal(node('ws-cancel').disabled,false);
+  const reread=node('ws-session-notice').children.find(x=>x.text==='重新读取会话');assert.ok(reread);
+  await reread.onclick(); assert.equal(node('ws-message').value,'Continue with the selected direction');
+  assert.ok(calls.every(x=>x.body===undefined));
+  await node('ws-cancel').onclick();assert.equal(calls.at(-1).route,'/sessions/released/cancel');
+  assert.match(notices.at(-1),/执行已停止/);assert.equal(S.current.native_id,'same-native-released');
+  assert.equal(S.current.messages[0].content,'Saved answer');
+  S.current.reconciliation_required=true;S.render();assert.equal(node('ws-send').disabled,true,'unresolved ownership remains fenced');
+  S.current.reconciliation_required=false; S.render();
+  data=snapshot('released');data.session.state='running';
+  await S.send();assert.equal(calls.at(-1).route,'/sessions/released/send');
+  assert.equal(calls.at(-1).body.message,'Continue with the selected direction');
+  assert.equal(calls.filter(x=>x.route.endsWith('/send')).length,1,'only explicit new input starts a turn');
+  assert.ok(!calls.some(x=>/respond|delete|create/.test(x.route)));
 });
 
 test('slow initial listing cannot replace a conversation explicitly selected meanwhile',async()=>{

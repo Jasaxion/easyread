@@ -174,6 +174,29 @@ class PiRPCTest(unittest.TestCase):
         self.sessions.cancel(self.pid, self.sid)
         self.assertFalse(self.sessions.busy(self.pid))
 
+    def test_released_generation_with_expired_question_resumes_only_on_explicit_new_input(self):
+        self.send('first turn'); self.wait_idle()
+        native_id = self.get()['native_id']
+        self.sessions.native.stop(self.pid, self.sid, idle_only=True)
+        def interrupted(data):
+            r = data['sessions'][self.sid]
+            r.update(state='interrupted', runtime_phase='interrupted', reconciliation_required=False,
+                     error='Pi RPC disconnected; reconcile before explicitly resuming',
+                     pending_requests=[{'id':'expired-question', 'generation':r['generation'], 'kind':'pi_ui',
+                                        'method':'select', 'is_blocking':True, 'expired':True, 'options':['one']}])
+        self.sessions._commit(self.pid, interrupted)
+        stopped = self.sessions.cancel(self.pid, self.sid)['session']
+        self.assertEqual(stopped['pending_count'], 0)
+        self.assertFalse(stopped['reconciliation_required'])
+        self.assertFalse(self.sessions.native.loaded())
+        with self.assertRaises(SessionError):
+            self.sessions.respond(self.pid, self.sid, {'request_id':'expired-question', 'generation':stopped['generation'], 'value':'one'})
+        self.send('explicit new decision'); self.wait_idle()
+        record = self.get()
+        self.assertEqual(record['native_id'], native_id)
+        self.assertEqual(record['pending_requests'], [])
+        self.assertEqual([m['content'] for m in record['messages'] if m['role']=='user'], ['first turn', 'explicit new decision'])
+
     def test_rejection_transport_loss_and_restart_preserve_attachments_without_replay(self):
         result = self.send("reject", images=[picture()])
         record = self.receipt(result, "failed")
