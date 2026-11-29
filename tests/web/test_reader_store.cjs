@@ -4,6 +4,28 @@ const path = require("node:path");
 const vm = require("node:vm");
 const { test } = require("node:test");
 
+test('reader job monitoring waits for each GET, backs off failures and never repeats the job POST', async () => {
+  const timers = [], events = []; let posts = 0, gets = 0, reply;
+  const PR = {t:s=>s,uid:()=>'',ls:{get:(_k,v)=>v},emit:(name,value)=>events.push([name,value]),
+    api:async(_url,opts)=>{ if(opts?.method==='POST'){posts++;return {id:'job'};} gets++; return new Promise((resolve,reject)=>{reply={resolve,reject};}); }};
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../../easyread/web/js/reader/store.js'),'utf8'),{
+    window:{PR,addEventListener(){}},location:{pathname:'/read/paper'},document:{hidden:false},
+    setTimeout:(fn,ms)=>timers.push({fn,ms}),clearTimeout(){},setInterval(){throw new Error('overlapping interval');},
+    fetch:async()=>({ok:true,json:async()=>({})})
+  });
+  await PR.ask('question',{}); assert.equal(posts,1);
+  assert.equal(timers[0].ms,2000);
+  let poll=timers.shift().fn();assert.equal(gets,1);assert.equal(timers.length,0,'no new tick while GET is unresolved');
+  reply.reject(new Error('temporary network failure'));await poll;assert.equal(timers[0].ms,4000);
+  poll=timers.shift().fn();reply.reject(new Error('still unavailable'));await poll;assert.equal(timers[0].ms,8000);
+  for(let i=0;i<6;i++) { poll=timers.shift().fn();reply.reject(new Error('offline'));await poll;assert.ok(timers[0].ms<=30000); }
+  assert.equal(timers[0].ms,30000);
+  poll=timers.shift().fn();reply.resolve({jobs:[{id:'job',state:'running'}]});await poll;assert.equal(timers[0].ms,2000);
+  poll=timers.shift().fn();reply.resolve({jobs:[{id:'job',state:'done'}]});await poll;
+  assert.equal(timers.length,0);assert.equal(posts,1);
+  assert.equal(events.filter(([name])=>name==='job-finished').length,1);
+});
+
 async function offlineReader() {
   const storage = new Map();
   const PR = {

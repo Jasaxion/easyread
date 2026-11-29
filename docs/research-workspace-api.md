@@ -89,6 +89,10 @@ SSH 项目的 `GET /{id}/papers?linked_only=1` 从远端项目的 `.easyread-pap
 
 Pi 1.6+ 使用 `adapter:"pi_rpc"`，能力包括 `steer/follow_up/commands/compact/user_input`；`startup_user_input:false`，`goal:false`，Pi `/goal` 仍由原生扩展处理。Codex 可通过原生 `skills/list` 提供 Skill 目录；Claude exec 不提供虚构的对应能力。
 
+会话读取可显式使用 `compact=1`，默认响应不变：`GET /{id}/sessions?compact=1` 省略列表摘要中的 `pending_inputs` 正文，仍返回状态、计数、警告和能力；选中会话的快照保留全部回执。`GET /{id}/sessions/{sid}/updates?after=&compact=1` 仅在持久 cursor 没有变化时返回 `{unchanged:true,session:{id,terminal_open},messages:[],events:[],next_cursor,has_more:false}`。客户端合并这个实时终端状态，但必须保留未返回的历史、回执和待答请求；状态变化或 cursor 重置仍返回原完整增量格式。它不是 HTTP 缓存，也不表示任务完成或输入已接受。
+
+Pi 快照和摘要附 `runtime_release_confirmed`：只有当前 generation 的释放记录匹配时为 true；它本身不解除其他占用、待答请求或核对要求。
+
 Pi 提交可先返回 `{submission:{id,status:"submitting"},session,...}`，只表示本地意图已持久化，不是原生或模型已接受。通过快照/updates 读取 `pending_inputs:[{id,turn_id,kind,message,files?,images?,status,error?,error_code?,retired?}]`、`pending_input_count`、`submission_pending` 和 `native_queue:{steering,follow_up}`。状态为 `submitting/accepted/queued/delivered/handled/failed/unknown/cleared`；确认写入前拒绝为 `failed`，结果不确定为 `unknown`，均不自动重发。显式 Stop 确认该 generation 释放后，可将 unknown 回执标为 retired，但原始消息/附件及未知结果记录保留。
 
 `runtime_state` 与工作状态分离：`agent_end`、`message_end` 或 `get_state.isStreaming=false` 不单独宣布完成，原生 `agent_settled` 才结束执行。`runtime_phase` 可为 `starting/submitting/running/retrying/compacting/settling/waiting_user/idle/interrupted`。`active_turn_id` 是稳定的运行/steer 校验令牌；`active_display_turn_id` 和消息/工具的 `turn_id` 是按实际投递关联的展示轮次，不可混用。

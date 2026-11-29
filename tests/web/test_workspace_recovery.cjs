@@ -21,7 +21,7 @@ function fixture() {
     sessionTerminal:{owns:()=>false,init(){},render(){},observe(){},reconcile(){},dispose(){}},
     sessionImages:{restore(){},payload:()=>[],sent(){},any:false,pending:false},
     mentions:{files:[],init(){},restore(value){this.files=value?.files||[];},close(){}},
-    api:async(route,body)=>{calls.push({route,body});return W.respond(route,body);}
+    api:async(route,body)=>{calls.push({route,body});return W.respond(route === '/sessions?compact=1' ? '/sessions' : route,body);}
   };
   const PR={workspaces:W,t:s=>s,toast:s=>notices.push(s),el:(tag,props)=>({...props}),ls:{get:(k,f)=>drafts.get(k)??f}};
   const context=vm.createContext({window:{PR},document:{createTextNode:text=>({text})},URLSearchParams});

@@ -282,6 +282,12 @@ class WorkspaceHTTPTest(unittest.TestCase):
             updates = self.request(scope + '/updates?after=' + str(cursor))[2]
             self.assertEqual(updates['session']['title'], 'Durable name')
             self.assertGreater(updates['next_cursor'], cursor)
+            compact_url = scope + '/updates?after=' + str(updates['next_cursor']) + '&compact=1'
+            self.assertTrue(self.request(compact_url)[2]['unchanged'])
+            self.assertEqual(self.request(compact_url, auth=False)[0], 401)
+            self.assertEqual(self.request(prefix + '?compact=1')[0], 200)
+            self.assertEqual(self.request(prefix + '?compact=invalid')[0], 400)
+            self.assertEqual(self.request(scope + '/updates?compact=invalid')[0], 400)
             for operation, body in [('goal', {'action': 'set', 'objective': 'not supported'}),
                                     ('steer', {'message': 'not supported'}),
                                     ('respond', {'request_id': '7', 'generation': 'expired'})]:

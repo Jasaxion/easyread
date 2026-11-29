@@ -101,12 +101,16 @@
   async function init() {
     W.projects.init();
     const query = new URLSearchParams(location.search), id = query.get("project");
-    if (!id) return W.projects.refresh();
+    if (!id) {
+      await W.projects.refresh();
+      W.$("ws-loading").hidden = true; W.$("ws-projects").hidden = false; return;
+    }
+    W.$("ws-back").hidden = false;
     const [data] = await Promise.all([W.request(W.base + "/" + encodeURIComponent(id)), W.projects.refresh()]);
     W.project = data.project; W.workspaceRoot = data.workspace_root || "";
     if (data.capabilities) W.capabilities = data.capabilities;
     if (W.project.remote) W.servers.connection(true);
-    W.$("ws-projects").hidden = true; W.$("ws-workspace").hidden = false; W.$("ws-back").hidden = false;
+    W.$("ws-loading").hidden = true; W.$("ws-projects").hidden = true; W.$("ws-workspace").hidden = false;
     W.$("ws-project-name").textContent = data.project.name;
     document.title = data.project.name + " · EasyRead";
     document.body.classList.add("ws-project-open"); W.$("ws-project-nav").hidden = false;
@@ -199,5 +203,11 @@
     window.addEventListener("pageshow", event => { if (event.persisted) { pageClosed = false; layoutObserver.observe(workspace); measureTop(); tick(); } });
     timer = setTimeout(tick, 1800);
   }
-  W.run(init)();
+  W.$("ws-load-retry").onclick = () => location.reload();
+  init().catch(error => {
+    W.error(error);
+    W.$("ws-loading").hidden = false;
+    W.$("ws-loading-text").textContent = PR.t("未能载入研究空间，请重试。");
+    W.$("ws-load-retry").hidden = false;
+  });
 })(window.PR, window.PR.workspaces);

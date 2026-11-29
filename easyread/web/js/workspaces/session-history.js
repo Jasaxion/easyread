@@ -24,6 +24,13 @@
     update(data) {
       if (data.reset) return false;
       if (Number.isSafeInteger(data.next_cursor) && data.next_cursor < this.cursor) return true;
+      if (data.unchanged) {
+        // Only durable state is unchanged. Live terminal ownership can change
+        // without a message; omitted dialogs/receipts must remain intact.
+        this.session = { ...this.session, ...data.session };
+        this.cursor = data.next_cursor; this.catchingUp = !!data.has_more;
+        return true;
+      }
       if (this.session.messages.length + (data.messages?.length || 0) > limits.messages ||
         this.session.events.length + (data.events?.length || 0) > limits.events) this.hasOlder = true;
       this.session = { ...this.session, ...data.session,
@@ -66,7 +73,8 @@
   // Reconciliation flags can outlive cancellation: offer Stop without permanently blocking explicit retries.
   W.sessionCanStop = session => !!session && (W.sessionBusy(session) || !!session.native_active ||
     !!session.background_active || !!session.queued || !!session.reconciliation_required ||
-    session.state === "interrupted" || session.pending_count > 0 ||
+    (session.state === "interrupted" && !(session.engine === "pi" && session.runtime_release_confirmed === true)) ||
+    session.pending_count > 0 || session.native_queue?.steering > 0 || session.native_queue?.follow_up > 0 ||
     (session.pending_requests || []).some(request => !request.expired));
   W.requestKey = request => JSON.stringify([request.id, request.generation]);
   W.pendingRequest = (session, request) => (session?.pending_requests || []).find(item =>

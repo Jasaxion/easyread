@@ -228,13 +228,16 @@ class Sessions:
                 "terminal_reason": term.unavailable_reason(), "mcp": True,
                 "cli_isolation": cli.isolation_enabled()}
 
-    def listing(self, pid: str) -> dict:
+    def listing(self, pid: str, *, compact=False) -> dict:
+        from .session_reads import list_summary
         self.store.get(pid)
         terminal = term.enabled()
         with self.store.lock(pid):
             data = self._load(pid)
             summaries = list(data["sessions"].summaries())
             sessions = [self._summary(pid, r) for r in summaries]
+            if compact:
+                sessions = [list_summary(summary) for summary in sessions]
         capabilities = self.capabilities()
         engines = [cli.engine_status(e, terminal) for e in cli.ENGINES]
         for engine in engines:
@@ -253,7 +256,8 @@ class Sessions:
             return {"session": self._public(pid, {**record, **page}), "cursor": record.get("cursor", 0),
                     "history_before": page["history_before"], "has_more": page["has_more"]}
 
-    def updates(self, pid, sid, after=0, limit=100):
+    def updates(self, pid, sid, after=0, limit=100, *, compact=False):
+        from .session_reads import idle_update
         self.store.get(pid)
         self._check_sid(sid)
         with self.store.lock(pid):
@@ -261,8 +265,14 @@ class Sessions:
             record = next((r for r in data["sessions"].summaries() if r["id"] == sid), None)
             if record is None:
                 raise SessionError("not_found", "Session not found", 404)
-            return {"session": self._summary(pid, record), "pending_requests": record.get("pending_requests", []),
-                    **self._journal(pid).updates(sid, after, limit)}
+            page = self._journal(pid).updates(sid, after, limit)
+            if compact:
+                idle = idle_update(record, after, page, self.terminals.scope_active(pid, sid))
+                if idle is not None:
+                    if not idle.get("reset"):
+                        return idle
+                    page = idle
+            return {"session": self._summary(pid, record), "pending_requests": record.get("pending_requests", []), **page}
 
     def history(self, pid, sid, before=None, limit=40):
         self.store.get(pid)
@@ -826,6 +836,8 @@ class Sessions:
         out["pending_count"] = sum(not r.get("expired") for r in record.get("pending_requests", []))
         out["runtime_state"] = record.get("runtime_state", "sleeping")
         if record["engine"] == "pi":
+            from .session_reads import release_confirmed
+            out["runtime_release_confirmed"] = release_confirmed(record)
             out["submission_pending"] = bool(record.get("submission_pending"))
             out["active_display_turn_id"] = record.get("active_display_turn_id")
         out["terminal_open"] = self.terminals.scope_active(pid, record.get("id"))
