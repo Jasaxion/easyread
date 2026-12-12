@@ -482,3 +482,78 @@ test('library importRef closes immediately after directory capture, hands off al
   assert.equal((source.match(/PR\.pdfExport\.start/g) || []).length, 1);
   assert.match(source.slice(source.indexOf('async function importFiles'), source.indexOf('let preparingRef')), /PR\.pdfExport\.start/);
 });
+
+test('session import failure toasts without acking while historical failures stay silent on load', async () => {
+  const toasts = [];
+  const historical = task(60, 'failed', { error_reason: 'old failure' });
+  const h = harness(async (url, opts) => {
+    if (opts?.method === 'POST' && url === '/api/import-tasks') {
+      return { task: task(61, 'queued', { request_id: opts.body.request_id, ref: opts.body.ref }) };
+    }
+    return { task: null };
+  });
+  h.PR.toast = (html, act, ms) => toasts.push({ html, act, ms });
+  h.PR.importTasks.sync([historical], 'scope');
+  await tick(); await tick();
+  assert.equal(toasts.length, 0, 'historical failures on load must not toast');
+  await h.PR.importTasks.submit({ ref: 'https://huggingface.co/datasets/xlangai/RoboWild/blob/main/RoboWild.pdf', kind: 'auto' });
+  const reqId = h.calls[0].body.request_id;
+  h.PR.importTasks.sync([task(61, 'failed', { request_id: reqId, ref: 'https://huggingface.co/datasets/xlangai/RoboWild/blob/main/RoboWild.pdf', error_reason: '找不到 PDF' })], 'scope');
+  await tick(); await tick();
+  assert.equal(toasts.length, 1);
+  assert.match(toasts[0].html, /导入失败：找不到 PDF/);
+  assert.equal(toasts[0].act.label, '查看');
+  assert.equal(h.calls.filter(c => c.url.endsWith('/ack')).length, 0);
+  toasts[0].act.fn();
+  assert.equal(h.modal().hidden, false);
+});
+
+test('existing-paper URL import shows existing title, toasts, and locates paper in list on click', async () => {
+  const toasts = [], selected = [], scrolled = [];
+  let rendered = 0;
+  const h = harness(async (url, opts) => {
+    if (opts?.method === 'POST' && url === '/api/import-tasks') {
+      return { task: task(62, 'queued', { request_id: opts.body.request_id, ref: opts.body.ref }) };
+    }
+    if (url.endsWith('/ack')) return { task: task(62, 'completed', { paper_id: 'fast-rua', existing: true, queued: false, acknowledged: true }) };
+    return { task: null };
+  });
+  const listNode = { id: 'list' };
+  const qNode = { id: 'q', value: 'other' };
+  const rowNode = { dataset: { id: 'fast-rua' }, scrollIntoView: opts => scrolled.push(opts) };
+  h.nodes.set('list', listNode);
+  h.nodes.set('q', qNode);
+  h.PR.$$ = sel => sel === '.row' ? [rowNode] : [];
+  h.PR.toast = (html, act, ms) => toasts.push({ html, act, ms });
+  const paper = { id: 'fast-rua', title_zh: 'Fast-RUA 中文', title_en: 'Fast-RUA', archived: false };
+  h.PR.titles = item => ({ main: item.title_zh || item.title_en });
+  h.PR.lib = {
+    view: 'unread', tag: 'RL', q: 'other',
+    load: async () => { h.loads.push('load'); },
+    byId: pid => pid === 'fast-rua' ? paper : null,
+    filtered: () => h.PR.lib.view === 'all' && !h.PR.lib.tag && !h.PR.lib.q ? [paper] : [],
+    render: () => { rendered++; },
+    select: pid => selected.push(pid),
+    openReader() { assert.fail('must not navigate automatically'); },
+  };
+  await h.PR.importTasks.submit({ ref: 'https://arxiv.org/html/2612.06021v1', kind: 'auto' });
+  const reqId = h.calls[0].body.request_id;
+  h.PR.importTasks.sync([task(62, 'completed', { request_id: reqId, paper_id: 'fast-rua', existing: true, queued: false, paper_title: 'Fast-RUA 中文' })], 'scope');
+  h.PR.researchTaskMonitor.refresh();
+  await tick(); await tick();
+  assert.equal(selected.length, 0, 'background completion must not auto-select');
+  assert.match(h.entry().innerHTML, /文献已在库中/);
+  assert.equal(toasts.length, 1);
+  assert.match(toasts[0].html, /《Fast-RUA 中文》已经在库里了/);
+  assert.equal(toasts[0].act.label, '在列表中定位');
+  toasts[0].act.fn();
+  await tick();
+  assert.equal(h.PR.lib.view, 'all');
+  assert.equal(h.PR.lib.tag, null);
+  assert.equal(h.PR.lib.q, '');
+  assert.equal(qNode.value, '');
+  assert.equal(rendered, 1);
+  assert.deepEqual(selected, ['fast-rua']);
+  assert.equal(scrolled.length, 1);
+  assert.equal(h.calls.at(-1).url, '/api/import-tasks/' + id(62) + '/ack');
+});

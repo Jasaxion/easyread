@@ -158,6 +158,24 @@ class ImportTasksTest(unittest.TestCase):
         self.assertEqual(done['result_state'], 'partial')
         self.assertIn('export unavailable', done['error_reason'])
         self.assertFalse(done['result']['new'])
+        self.assertTrue(done['existing'])
+        self.assertFalse(done['queued'])
+
+    def test_existing_document_summary_reports_existing_queued_and_title_in_monitor(self):
+        self.ws.update('paper', lambda p: p['meta'].update(title_zh='已有论文中文标题', title_en='Existing Paper'))
+        with patch.object(self.app.lib, 'import_reference', return_value=(self.ws, False)):
+            task = self.imports.submit(self.body)
+            done = self.wait(task['id'])
+        self.assertEqual(done['state'], 'completed')
+        self.assertTrue(done['existing'])
+        self.assertFalse(done['queued'])
+        self.assertEqual(done['paper_title'], '已有论文中文标题')
+        self.assertEqual(done['stage_label'], '文献已在库中，无需重复导入')
+        visible = next(t for t in tasks.list_tasks(scope=self.imports.scope) if t['id'] == task['id'])
+        self.assertTrue(visible['existing'])
+        self.assertFalse(visible['queued'])
+        self.assertEqual(visible['paper_title'], '已有论文中文标题')
+        self.assertNotIn('result', visible)
 
     def test_pdf_only_retry_preserves_options_without_reimport_or_reader_translation(self):
         self.app.babeldoc.start.side_effect = [ValueError('not ready'), {'state':'running'}]
