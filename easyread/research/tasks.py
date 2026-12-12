@@ -160,7 +160,7 @@ def update_external(identity: str, *, state: str | None = None, phase: str | Non
             task["message"] = str(message)[:240]
         if result is not None:
             task["result"] = result
-        for k in ("stage_label", "data_scope", "result_state", "error_reason", "preserved_previous", "next_actions", "paper_id", "retry_task_id"):
+        for k in ("stage_label", "data_scope", "result_state", "error_reason", "preserved_previous", "next_actions", "paper_id", "retry_task_id", "existing", "queued", "paper_title"):
             if k in kwargs and kwargs[k] is not None:
                 task[k] = kwargs[k]
         task["updated"] = time.time()

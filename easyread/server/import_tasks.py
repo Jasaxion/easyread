@@ -262,10 +262,22 @@ class ImportTasks:
                     result["pdf_export"] = self.app.babeldoc.start(ws, model=options["model"], output_dir=options["pdf_output_dir"], regenerate=False)
                 except Exception as error:
                     result["pdf_export_error"] = str(error)[:500]
-            message = tr("文献已导入，PDF 导出未能启动") if result.get("pdf_export_error") else tr("导入完成；后续预处理或翻译另行进行")
+            paper = ws.load("paper") or {}
+            meta = paper.get("meta") or {}
+            override = (ws.load("item") or {}).get("meta_override") or {}
+            paper_title = str(override.get("display_title") or meta.get("display_title") or override.get("title_zh") or meta.get("title_zh") or override.get("title_en") or meta.get("title_en") or "")[:240]
+            existing = bool(not fresh and not task.get("retry_pdf"))
+            queued = bool(result.get("queued"))
+            if result.get("pdf_export_error"):
+                message = tr("文献已导入，PDF 导出未能启动")
+            elif existing:
+                message = tr("文献已在库中，已重新加入准备队列") if queued else tr("文献已在库中，无需重复导入")
+            else:
+                message = tr("导入完成；后续预处理或翻译另行进行")
             self._update(identity, state="completed", phase="completed", result=result, done=1, total=1,
                          result_state="partial" if result.get("pdf_export_error") else "completed",
-                         error_reason=result.get("pdf_export_error", ""), stage_label=message, message=message)
+                         error_reason=result.get("pdf_export_error", ""), stage_label=message, message=message,
+                         existing=existing, queued=queued, paper_title=paper_title)
         except CancelledError:
             self._update(identity, state="interrupted" if self.closed else "cancelled", phase="interrupted" if self.closed else "cancelled",
                          result=result, stage_label=tr("导入已中断，请检查文献库后重试") if self.closed else tr("导入已取消，已保存的文献会保留"))

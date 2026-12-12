@@ -5281,5 +5281,9 @@
   "SSH 端口（留空继承配置）": "SSH port (blank inherits config)",
   "SSH 用户（留空继承配置）": "SSH user (blank inherits config)",
   "部署机 SSH 私钥路径（留空使用 SSH 配置）": "Deployment-host SSH key path (blank uses SSH config)",
-  "读取部署服务账号的 ~/.ssh/config，支持 Host 别名和 ProxyJump。端口、用户、密钥留空时继承 SSH 配置；已填值优先，密钥仍遵循 OpenSSH 的追加规则。跳板主机须自行配置严格指纹检查和免交互认证。": "The deployment service account’s ~/.ssh/config is used, including Host aliases and ProxyJump. Blank port, user and key fields inherit SSH configuration; filled values take priority, while keys follow OpenSSH’s additive rules. Configure strict host-key checks and noninteractive authentication for jump hosts yourself."
+  "读取部署服务账号的 ~/.ssh/config，支持 Host 别名和 ProxyJump。端口、用户、密钥留空时继承 SSH 配置；已填值优先，密钥仍遵循 OpenSSH 的追加规则。跳板主机须自行配置严格指纹检查和免交互认证。": "The deployment service account’s ~/.ssh/config is used, including Host aliases and ProxyJump. Blank port, user and key fields inherit SSH configuration; filled values take priority, while keys follow OpenSSH’s additive rules. Configure strict host-key checks and noninteractive authentication for jump hosts yourself.",
+  "文献已在库中": "Already in the Library",
+  "文献已在库中，已重新加入准备队列": "Already in the Library; added back to the queue",
+  "文献已在库中，无需重复导入": "Already in the Library; no need to import again",
+  "在列表中定位": "Locate in list"
 }

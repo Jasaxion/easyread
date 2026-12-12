@@ -56,13 +56,16 @@ class Library:
         disc = ws.load("discussion") or {}
         job = ws.load("job") or {}
         tr = paper.get("translation", {})
-        if repair and tr.get("done_pages") and not tr.get("gaps_checked"):  # 旧版本误记成已译的空页改回没译（#55），每篇只查一次
-            try:
-                if page_check.repair_done(ws):
-                    tr = (ws.load("paper") or {}).get("translation", {})
-            except OSError:
-                cacheable = False  # A later list must retry the failed repair.
-                log.exception("核对已译页失败 %s", ws.id)
+        if tr.get("done_pages") and not tr.get("gaps_checked"):  # 旧版本误记成已译的空页改回没译（#55），每篇只查一次
+            if repair:
+                try:
+                    if page_check.repair_done(ws):
+                        tr = (ws.load("paper") or {}).get("translation", {})
+                except OSError:
+                    cacheable = False  # A later list must retry the failed repair.
+                    log.exception("核对已译页失败 %s", ws.id)
+            else:
+                cacheable = False  # Read-only callers must not cache an unrepaired legacy row.
         notes = [n for n in reader.get("notes", {}).values() if not n.get("deleted")]
         replied = {e.get("reply_to") for e in disc.get("entries", []) if e.get("reply_to")}
         abstract = next((b.get("zh") or b.get("en") for b in paper.get("blocks", []) if b.get("role") == "abstract"), "") or meta.get("abstract_en", "")
@@ -97,8 +100,8 @@ class Library:
             "thumb": f"/p/{ws.id}/{thumb}" if (ws.root / thumb).exists() else "",
         }, cacheable
 
-    def list(self) -> list[dict]:
-        return self._summary_cache.snapshot(self)
+    def list(self, *, repair: bool = True) -> list[dict]:
+        return self._summary_cache.snapshot(self, repair=repair)
 
     # ---------- 导入 ----------
     def create_from_pdf(self, data: bytes, filename: str, meta: dict | None = None, *, keep_filename: bool = False) -> tuple[Workspace, bool]:

@@ -115,8 +115,7 @@ class PublicAPI:
             raise APIError("not_found", "Document not found", 404)
         return ws
 
-    def links(self, document_id: str, block: str | None = None):
-        self.workspace(document_id)
+    def _format_links(self, document_id: str, block: str | None = None):
         if block and (not isinstance(block, str) or len(block) > 200 or any(ord(c) < 32 for c in block)):
             raise APIError("invalid_parameter", "Invalid block ID")
         url = f"{self.base_url}/read/{quote(document_id, safe='')}"
@@ -127,6 +126,10 @@ class PublicAPI:
             query["block"] = block
         return {"web_url": url, "desktop_url": "easyread://open?" + urlencode(query)}
 
+    def links(self, document_id: str, block: str | None = None):
+        self.workspace(document_id)
+        return self._format_links(document_id, block)
+
     def info(self):
         return {"api_version": "1", "version": __version__,
                 "authentication_required": self.app.access.enabled, **self.settings,
@@ -135,22 +138,25 @@ class PublicAPI:
 
     def _summary(self, ws):
         result = self.app.lib.summary(ws, repair=False)
-        result["links"] = self.links(ws.id)
+        result["links"] = self._format_links(ws.id)
         return result
 
     def documents(self, q: str = "", category: str = "", status: str = "", limit: int = 50, offset: int = 0):
         with self.reading():
-            items = [self._summary(ws) for ws in self.app.lib.all()]
+            items = self.app.lib.list(repair=False)
             if q:
                 q = q.casefold()
                 items = [x for x in items if q in " ".join(str(x.get(k, "")) for k in
                          ("display_title", "title_en", "title_zh", "authors", "abstract", "doi", "arxiv", "tags")).casefold()]
             if category:
-                items = [x for x in items if any(t == category or t.startswith(category + "/") for t in x["tags"])]
+                items = [x for x in items if any(t == category or t.startswith(category + "/") for t in x.get("tags", []))]
             if status:
-                items = [x for x in items if x["status"] == status]
+                items = [x for x in items if x.get("status", "unread") == status]
             items.sort(key=lambda x: (x.get("added", ""), x["id"]), reverse=True)
-            return page(items, limit, offset)
+            result = page(items, limit, offset)
+            for item in result["items"]:
+                item["links"] = self._format_links(item["id"])
+            return result
 
     def document(self, document_id: str):
         with self.reading():
@@ -232,7 +238,7 @@ class PublicAPI:
     def categories(self, limit: int = 50, offset: int = 0):
         with self.reading():
             paths = list((prefs.load().get("library") or {}).get("cats") or [])
-            tags = [(ws.load("item") or {}).get("tags", []) for ws in self.app.lib.all()]
+            tags = [item.get("tags", []) for item in self.app.lib.list(repair=False)]
             paths.extend(t for group in tags for t in group)
             ordered = dict.fromkeys("/".join(p.split("/")[:i]) for p in paths
                                     if isinstance(p, str) and p for i in range(1, len(p.split("/")) + 1))

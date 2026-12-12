@@ -85,7 +85,7 @@ class Handler(BaseHTTPRequestHandler):
         super().end_headers()
 
     def log_message(self, fmt, *args):
-        if args and str(args[1]).startswith(("4", "5")):
+        if len(args) >= 2 and str(args[1]).startswith(("4", "5")):
             sys.stderr.write("%s %s\n" % (self.address_string(), fmt % args))
 
     # ---------- 输出 ----------

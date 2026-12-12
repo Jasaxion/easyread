@@ -1,4 +1,4 @@
-"""Bounded, versioned list summaries; direct/read-only summaries stay uncached."""
+"""Bounded, versioned list summaries; unrepaired read-only rows stay uncached."""
 from __future__ import annotations
 
 import json
@@ -47,7 +47,7 @@ class SummaryCache:
         with self._lock:
             self._papers.pop(root, None)
 
-    def snapshot(self, library) -> list[dict]:
+    def snapshot(self, library, *, repair: bool = True) -> list[dict]:
         with self._lock:
             live, items, size = {}, [], 0
             for ws in library.all():
@@ -58,7 +58,7 @@ class SummaryCache:
                 try:
                     cacheable = True
                     if entry is None or entry.version != version:
-                        summary, cacheable = library._summary(ws)
+                        summary, cacheable = library._summary(ws) if repair else library._summary(ws, repair=False)
                         entry = _Entry(version, summary, len(json.dumps(summary, ensure_ascii=False).encode("utf-8")))
                     items.append(deepcopy(entry.summary))
                     if cacheable and len(live) < self._max_entries and size + entry.size <= self._max_bytes:

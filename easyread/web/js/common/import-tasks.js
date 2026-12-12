@@ -5,14 +5,76 @@
   const API = "/api/import-tasks";
   const terminal = new Set(["completed", "failed", "cancelled", "interrupted"]);
   const pending = new Map(), tasks = new Map(), operations = new Map(), refreshed = new Set();
-  let scope = "", generation = 0, libraryRefreshScheduled = false, reconciled = false, reconciling = false;
+  const watchedRequests = new Set(), watchedTasks = new Set(), notified = new Set();
+  let scope = "", generation = 0, libraryRefreshPromise = null, reconciled = false, reconciling = false;
   const esc = (value) => PR.esc(String(value ?? ""));
   const storageKey = () => "paperread:import-submissions:" + (scope || "unbound");
   const active = (task) => ["submitting", "queued", "running", "cancelling"].includes(task.state);
+  const presentable = () => !document.hidden && PR.isPageActive?.() !== false && (!PR.workspaces || PR.features?.task_notifications !== false);
+  const isExisting = (task) => Boolean(task.existing || (task.result && task.result.new === false));
+  const isQueued = (task) => Boolean(task.queued ?? task.result?.queued);
+  const canLocate = () => Boolean(typeof PR.lib?.select === "function" && PR.$?.("#list"));
   const refresh = (oldId, newId) => PR.researchTaskMonitor?.refresh(oldId, newId);
   const endpoint = (task, action) => API + "/" + encodeURIComponent(task.id) + "/" + action;
   const documentId = (task) => task.result?.id || task.paper_id;
   const completedNotices = () => [...tasks.values()].filter(task => task.state === "completed" && !task.acknowledged);
+  function paperName(task) {
+    const id = documentId(task), item = id && PR.lib?.byId?.(id);
+    const titled = item && PR.titles ? PR.titles(item)?.main : "";
+    return titled || task.paper_title || task.title || task.ref || id || "";
+  }
+  function trackWatch(raw, previous) {
+    if (!raw?.id) return;
+    if (active(raw) || (previous && active(previous)) || (raw.request_id && watchedRequests.has(raw.request_id)) || (raw.retry_of && watchedTasks.has(raw.retry_of))) {
+      watchedTasks.add(raw.id);
+    }
+  }
+  function locatePaper(task) {
+    const id = documentId(task);
+    if (!id || !canLocate()) return;
+    const item = PR.lib.byId?.(id);
+    if (item && typeof PR.lib.filtered === "function" && !PR.lib.filtered().some(i => i.id === id)) {
+      PR.lib.view = item.archived ? "archived" : "all";
+      PR.lib.tag = null;
+      if (PR.lib.q) {
+        PR.lib.q = "";
+        const q = PR.$?.("#q");
+        if (q) q.value = "";
+      }
+      PR.lib.render?.();
+    }
+    PR.lib.select(id);
+    const rows = typeof PR.$$ === "function" ? PR.$$(".row") : [];
+    const row = rows.find(r => r.dataset?.id === id);
+    row?.scrollIntoView?.({ block: "center", behavior: "smooth" });
+    if (terminal.has(task.state) && !task.acknowledged) void action(task, "ack");
+  }
+  function notifyImport(task) {
+    if (!task || !watchedTasks.has(task.id) || (task.state !== "completed" && task.state !== "failed")) return;
+    const key = task.id + ":" + task.state;
+    if (notified.has(key) || !presentable() || typeof PR.toast !== "function") return;
+    if (task.acknowledged) { notified.add(key); return; }
+    notified.add(key);
+    if (task.state === "failed") {
+      const reason = task.error_reason ? PR.t(task.error_reason) : PR.t("导入未完成，请查看原因");
+      PR.toast(PR.t("导入失败：{msg}", { msg: esc(reason) }), { label: PR.t("查看"), fn: () => PR.researchTaskMonitor?.show(task) }, 8000);
+      return;
+    }
+    if (task.result_state === "partial") {
+      PR.toast(esc(PR.t("文献已导入，后续处理未完成")), { label: PR.t("查看"), fn: () => PR.researchTaskMonitor?.show(task) }, 8000);
+      return;
+    }
+    const name = paperName(task);
+    if (isExisting(task)) {
+      const msg = isQueued(task) ? PR.t("《{name}》已重新加入准备队列", { name: esc(name) }) : PR.t("《{name}》已经在库里了", { name: esc(name) });
+      const act = canLocate() ? { label: PR.t("在列表中定位"), fn: () => locatePaper(task) }
+        : (documentId(task) ? { label: PR.t("打开文献"), fn: () => { void action(task, "ack"); PR.importTasks.open(task); } } : null);
+      PR.toast(msg, act, 7000);
+      return;
+    }
+    const act = documentId(task) ? { label: PR.t("打开文献"), fn: () => { void action(task, "ack"); PR.importTasks.open(task); } } : null;
+    PR.toast(esc(PR.t("导入已完成")) + (name ? " · " + esc(name) : ""), act, 6000);
+  }
 
   function persist() {
     try {
@@ -36,19 +98,25 @@
   }
   function refreshLibrary(task) {
     if (!terminal.has(task.state)) return;
+    const currentGeneration = generation;
     const signature = task.id + ":" + task.state + ":" + (documentId(task) || "");
-    if (refreshed.has(signature) || !PR.lib?.load) return;
+    const notify = () => { if (generation === currentGeneration) notifyImport(tasks.get(task.id) || task); };
+    if (refreshed.has(signature) || !PR.lib?.load) {
+      (libraryRefreshPromise || Promise.resolve()).then(notify);
+      return;
+    }
     refreshed.add(signature);
-    if (libraryRefreshScheduled) return;
-    libraryRefreshScheduled = true;
-    Promise.resolve().then(() => {
-      libraryRefreshScheduled = false;
-      return PR.lib.load();
-    }).catch(() => { refreshed.clear(); });
+    if (!libraryRefreshPromise) {
+      libraryRefreshPromise = Promise.resolve().then(() => PR.lib.load())
+        .catch(() => { refreshed.clear(); })
+        .finally(() => { libraryRefreshPromise = null; });
+    }
+    libraryRefreshPromise.then(notify);
   }
   function accept(raw, localId) {
     if (!raw?.id || raw.kind !== "import") throw new Error(PR.t("未收到导入任务确认"));
     const previous = tasks.get(raw.id);
+    trackWatch(raw, previous);
     // A late POST response must not replace progress already observed by the monitor.
     const task = previous && (terminal.has(previous.state) || (raw.state === "queued" && previous.state !== "queued")) ? previous : raw;
     tasks.set(task.id, task);
@@ -65,7 +133,11 @@
   }
   function sync(rawTasks, scopeId) {
     if (scopeId && scopeId !== scope) {
-      if (scope) { generation++; pending.clear(); tasks.clear(); operations.clear(); refreshed.clear(); reconciled = false; reconciling = false; }
+      if (scope) {
+        generation++; pending.clear(); tasks.clear(); operations.clear(); refreshed.clear();
+        watchedRequests.clear(); watchedTasks.clear(); notified.clear();
+        reconciled = false; reconciling = false;
+      }
       const firstScope = !scope;
       scope = scopeId;
       restore();
@@ -77,6 +149,7 @@
     const imports = rawTasks.filter((task) => task.kind === "import");
     for (const raw of imports) {
       const previous = tasks.get(raw.id);
+      trackWatch(raw, previous);
       const current = previous && terminal.has(previous.state) && active(raw) ? previous
         : {...previous, ...raw, acknowledged:!!(previous?.acknowledged || raw.acknowledged)};
       tasks.set(raw.id, current);
@@ -117,7 +190,11 @@
   function title(task) {
     if (task.state === "submitting") return PR.t("正在提交导入…");
     if (task.state === "unconfirmed") return PR.t("导入提交状态待确认");
-    if (task.state === "completed") return task.result_state === "partial" ? PR.t("文献已导入，后续处理未完成") : PR.t("导入已完成");
+    if (task.state === "completed") {
+      if (task.result_state === "partial") return PR.t("文献已导入，后续处理未完成");
+      if (isExisting(task)) return PR.t("文献已在库中");
+      return PR.t("导入已完成");
+    }
     if (task.state === "cancelled") return PR.t("导入已取消");
     if (task.state === "interrupted") return PR.t("导入已中断");
     if (task.state === "failed") return PR.t("导入未完成");
@@ -138,6 +215,7 @@
       : working ? PR.t("可继续阅读或在背景等待，完成后将自动通知。")
       : task.state === "completed" ? PR.t("可打开文献继续阅读。") : PR.t("可手动重试；不会自动重新导入。");
     let controls = hasDocument ? button("view", PR.t("打开文献"), "accent") : "";
+    if (hasDocument && canLocate()) controls += '<button class="btn line" type="button" data-task-locate="' + esc(task.id) + '"' + (op?.busy ? ' disabled' : '') + '>' + esc(PR.t("在列表中定位")) + '</button>';
     if (working && !local && task.state !== "cancelling" && task.phase !== "handoff") controls += button("cancel", PR.t("取消导入"), "danger");
     if (task.state === "unconfirmed") controls += button("retry", PR.t("确认或重试"), "accent") + button("ack", PR.t("不再提醒（不取消后台任务）"));
     else if (retryPdf) controls += button("retry", PR.t("重试 PDF 生成"), "accent");
@@ -202,11 +280,13 @@
     const bytes = new Uint8Array(16);
     window.crypto.getRandomValues(bytes);
     const request_id = Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+    watchedRequests.add(request_id);
     const task = localTask({ ...body, request_id, ...(scope ? {library_scope:scope} : {}), ...(PR.pwa?.scope ? {library_id:PR.pwa.scope} : {}) });
     pending.set(task.id, task);
     return send(task);
   }
   function retryAccepted(sourceId, task) {
+    watchedTasks.add(task.id);
     operations.delete(sourceId);
     accept(task);
     refresh(sourceId, task.id);
@@ -218,6 +298,10 @@
     if (name === "ack" && pending.has(task.id)) { pending.delete(task.id); persist(); refresh(); return; }
     if (name === "retry" && pending.has(task.id)) return send(pending.get(task.id));
     if (operations.get(task.id)?.busy) return;
+    if (name === "retry") {
+      watchedTasks.add(task.id);
+      if (task.request_id) watchedRequests.add(task.request_id);
+    }
     const actionGeneration = generation;
     const op = { action: name, busy: true, error: "" };
     operations.set(task.id, op); refresh();
@@ -246,6 +330,13 @@
     finally { clearTimeout(timer); }
   }
   document.addEventListener("click", event => {
+    const locateButton = event.target.closest?.("[data-task-locate]");
+    if (locateButton && !locateButton.disabled && locateButton.getAttribute?.("data-task-locate")) {
+      const targetTask = tasks.get(locateButton.getAttribute("data-task-locate"));
+      PR.$?.("#pr-research-task-modal")?.querySelector?.("[data-task-continue]")?.onclick?.();
+      if (targetTask) locatePaper(targetTask);
+      return;
+    }
     const button = event.target.closest?.("[data-task-ack-all]");
     if (!button || button.disabled) return;
     button.disabled = true;

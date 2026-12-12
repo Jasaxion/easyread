@@ -164,3 +164,20 @@ class SummaryCacheTest(unittest.TestCase):
         self.assertTrue(all(row == rows[0] for row in rows))
         rows[0][0]["tags"].append("private")
         self.assertEqual(rows[1][0]["tags"], [])
+
+    def test_read_only_list_shares_cache_without_masking_pending_legacy_repair(self):
+        first = self.lib.list(repair=False)
+        first[0]["links"] = {"web_url": "external"}
+        with patch.object(Workspace, "load", side_effect=AssertionError("unexpected JSON read")):
+            warm = self.lib.list(repair=False)
+        self.assertNotIn("links", warm[0])
+
+        self.ws.update("paper", lambda p: p.update(translation={"done_pages": [1]}))
+        before = self.ws.paper_path.read_bytes()
+        with patch("easyread.library.library.page_check.repair_done") as repair:
+            unrepaired = self.lib.list(repair=False)
+        repair.assert_not_called()
+        self.assertEqual(self.ws.paper_path.read_bytes(), before)
+        self.assertEqual(unrepaired[0]["done_pages"], 1)
+        self.lib.list()
+        self.assertTrue(self.ws.load("paper")["translation"]["gaps_checked"])

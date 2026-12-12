@@ -186,6 +186,48 @@ def _first_last(name: str) -> str:
     return f"{first.strip()} {last.strip()}" if sep and first.strip() else name.strip()
 
 
+_HF_BLOB_PDF_RE = re.compile(
+    r"^(https?://(?:www\.)?(?:huggingface\.co|hf\.co)/(?:(?:datasets|spaces)/)?[^/?#]+/[^/?#]+)/blob/([^?#]+\.pdf)(?:[?#].*)?$",
+    re.I,
+)
+_GH_BLOB_PDF_RE = re.compile(
+    r"^(https?://(?:www\.)?github\.com/[^/?#]+/[^/?#]+)/blob/([^?#]+\.pdf)(?:[?#].*)?$",
+    re.I,
+)
+_REPO_CHROME_RE = re.compile(r"/(?:commits|blame|edit|delete|history)/", re.I)
+
+
+def _direct_pdf_url(url: str) -> str | None:
+    m = _HF_BLOB_PDF_RE.match(url)
+    if m:
+        return f"{m.group(1)}/resolve/{m.group(2)}"
+    m = _GH_BLOB_PDF_RE.match(url)
+    if m:
+        return f"{m.group(1)}/raw/{m.group(2)}"
+    return None
+
+
+def _page_pdf_urls(page: str, tags: dict[str, list[str]], final: str, original_url: str) -> list[str]:
+    anchors = re.findall(r"<a\b[^>]*?\bhref=[\"']([^\"'#]+\.pdf(?:\?[^\"'#]*)?)[\"']", page, re.I)
+    primary = [href for href in anchors if not _REPO_CHROME_RE.search(href)]
+    secondary = [href for href in anchors if _REPO_CHROME_RE.search(href)]
+    generic = re.findall(r"\bhref=[\"']([^\"'#]+\.pdf(?:\?[^\"'#]*)?)[\"']", page, re.I)
+    self_urls = {urllib.parse.urldefrag(original_url)[0], urllib.parse.urldefrag(final)[0]}
+    seen: set[str] = set()
+    candidates: list[str] = []
+    for raw in (*tags.get("citation_pdf_url", []), *primary, *secondary, *generic):
+        resolved = urllib.parse.urljoin(final, html.unescape(raw.strip()))
+        resolved = urllib.parse.urldefrag(resolved)[0]
+        if not re.match(r"https?://", resolved, re.I):
+            continue
+        candidate = _direct_pdf_url(resolved) or resolved
+        if candidate in self_urls or candidate in seen:
+            continue
+        seen.add(candidate)
+        candidates.append(candidate)
+    return candidates
+
+
 def _from_page(url: str) -> tuple[bytes, str, dict]:
     data, ctype, final = _get(url, "text/html,application/pdf,*/*", 60)
     if data.startswith(b"%PDF"):
@@ -201,12 +243,7 @@ def _from_page(url: str) -> tuple[bytes, str, dict]:
             "url": url}
     meta["year"] = (re.search(r"(19|20)\d{2}", meta["date"] or "") or [""])[0]
     meta = {k: v for k, v in meta.items() if v}
-    pdf_url = first("citation_pdf_url")
-    if not pdf_url:  # 找页面里明显的 PDF 链接
-        m = re.search(r"href=[\"']([^\"']+\.pdf(?:\?[^\"']*)?)[\"']", page, re.I)
-        pdf_url = m.group(1) if m else ""
-    if pdf_url:
-        pdf_url = urllib.parse.urljoin(final, html.unescape(pdf_url))
+    for pdf_url in _page_pdf_urls(page, tags, final, url)[:4]:
         try:
             return _pdf(pdf_url), _name(pdf_url), meta
         except SourceError:
@@ -255,6 +292,9 @@ def fetch(ref: str) -> tuple[bytes, str, dict]:
         if m and "ncbi.nlm.nih.gov" in low:
             return _from_s2(s2_lookup("PMCID:" + m.group(1)), m.group(1))
         try:
+            direct = _direct_pdf_url(ref)
+            if direct:
+                return _pdf(direct), _name(direct), {"url": urllib.parse.urldefrag(ref)[0]}
             return _from_page(ref)
         except SourceError:
             m = re.search(r"(?<![\d.])(\d{4}\.\d{4,5})(?:v\d+)?(?![\d])", urllib.parse.urlparse(ref).path)
