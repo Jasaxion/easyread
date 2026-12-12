@@ -192,6 +192,37 @@ def _claude(settings) -> dict:
     return {"default": default, "models": rows, "source": "claude_aliases", "warning": "availability_unverified"}
 
 
+def _agy(executable, cfg):
+    """Use Antigravity's bounded model listing without starting a turn."""
+    from ..app import agent_models, cli_models
+    native = cfg.get("agy") if isinstance(cfg.get("agy"), dict) else {}
+    discovered = agent_models.antigravity(native)
+    candidates = _models(discovered.get("models", []), "agy_models", "agy")
+    native_by_id = {row["id"]: row for row in candidates}
+    configured = _models([{"id": native.get("model")}] + [
+        {"id": item.get("model"), "name": item.get("name")} for item in chat_models.models(cfg)
+        if isinstance(item, dict) and item.get("engine") == "agy"], "easyread_config", "agy")
+    rows, seen = [], set()
+    for candidate in configured + candidates:
+        row = native_by_id.get(candidate["id"], candidate)
+        if row["id"] in seen:
+            continue
+        rows.append(row)
+        seen.add(row["id"])
+        if len(rows) == codex_model_list.MAX_MODELS:
+            break
+    default = _model_id(discovered.get("default") or cli_models.agy_default(), "agy")
+    if default and not any(row["id"] == default for row in rows):
+        rows = [{"id": default, "name": default, "source": "configured_default"}, *rows][:codex_model_list.MAX_MODELS]
+    result = {"engine": "agy", "models": rows, "default": default,
+              "source": "agy_models", "installed": bool(executable),
+              "reasoning_levels": list(reasoning.LEVELS["agy"]),
+              "warning": "cli_missing" if not executable else "availability_unverified"}
+    if reasoning.valid(discovered.get("configured_reasoning"), "agy"):
+        result["configured_reasoning"] = discovered["configured_reasoning"]
+    return result
+
+
 def _pi(executable, cfg):
     # Share core's restricted, offline discovery; never launch inside a project.
     # Bound and sanitize the workspace's public display fields independently.
@@ -240,10 +271,13 @@ def listing(store, pid: str, engine: str, *, refresh=False, cfg=None) -> dict:
     """GET seam. Validates project identity but never prepares native session state."""
     store.root(pid)
     if engine not in cli.ENGINES:
-        raise cli.SessionError("invalid_parameter", "Choose Codex, Claude Code or Pi Agent")
+        raise cli.SessionError("invalid_parameter", "Choose Codex, Claude Code, Antigravity CLI or Pi Agent")
     executable = cli.executable(engine)
+    cfg = config.load() if cfg is None else cfg
+    if engine == "agy":
+        return _agy(executable, cfg)
     if engine == "pi":
-        return _pi(executable, config.load() if cfg is None else cfg)
+        return _pi(executable, cfg)
     settings, warning = _settings(engine)
     if engine == "claude":
         result = _claude(settings)
@@ -253,7 +287,6 @@ def listing(store, pid: str, engine: str, *, refresh=False, cfg=None) -> dict:
         result = {"default": "", "models": [], "source": "configured"}
     else:
         result = _codex(store.meta(pid), settings, executable, refresh)
-    cfg = config.load() if cfg is None else cfg
     native = cfg.get(engine) if isinstance(cfg.get(engine), dict) else {}
     configured = _models([{"id": native.get("model")}] + [
         {"id": item.get("model"), "name": item.get("name")} for item in chat_models.models(cfg)

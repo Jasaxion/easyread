@@ -2,7 +2,7 @@
 
 [简体中文](docker.md)
 
-The full image includes **Claude Code, Codex CLI, Pi Agent, Chromium, BabelDOC, Git, Beads/Dolt, three TeX engines and MCP**. A single container and port serve the reader, access-code settings, CLI management and embedded Web Terminal. There are no gateway/terminal sidecars, secondary ports or browser HTTP Basic prompts.
+The full image includes **Claude Code, Codex CLI, Antigravity CLI, Pi Agent, Chromium, BabelDOC, Git, Beads/Dolt, three TeX engines and MCP**. A single container and port serve the reader, access-code settings, CLI management and embedded Web Terminal. There are no gateway/terminal sidecars, secondary ports or browser HTTP Basic prompts.
 
 ## Start
 
@@ -54,7 +54,7 @@ Then open localhost. Use an external HTTPS reverse proxy for public/untrusted ne
 
 Open **Settings → CLI & terminal**:
 
-- Claude Code / Codex / Pi Agent cards show installed versions. Missing Pi installations can be installed through npm.
+- Claude Code / Codex / Antigravity CLI / Pi Agent cards show installed versions. Missing Antigravity CLI or Pi installations can be installed directly from this panel.
 - After installation/update, click **Rescan** without closing the terminal, or wait for the roughly 15-second visible-panel refresh. Returning to the page also refreshes status. Only CLI cards update; the terminal iframe is not recreated. Polling pauses outside this settings tab and in hidden pages. This checks the EasyRead deployment host/container, not an SSH research workspace.
 - A failed/timed-out version query is distinguished from a missing executable. Failed status requests retain the previous result. An installed version does not prove provider login.
 - **Sign in**, **Login status** and **Update** run directly in the embedded terminal.
@@ -70,11 +70,16 @@ easyread-cli login claude
 easyread-cli login codex
 easyread-cli auth-status claude
 easyread-cli auth-status codex
+easyread-cli install agy            # Official SHA-512 verified installer to ~/.local/bin/agy
+easyread-cli login agy              # Runs agy login --no-browser; open URL and paste code
+easyread-cli auth-status agy        # Runs agy login --status without printing tokens
 easyread-cli install pi
 easyread-cli login pi             # Use /login and /model inside Pi
 easyread-cli auth-status pi       # Native default provider, or add --provider anthropic
 easyread-cli update all
 ```
+
+Antigravity CLI is installed by default during full-image builds (set `ANTIGRAVITY_CLI_INSTALL=0` in `.env` to skip). Existing CLI HOME volumes are never overwritten on image upgrade; click **Install** in **Settings → CLI & terminal** (or run `easyread-cli install agy`), then click **Sign in** to complete the browser-code OAuth flow.
 
 Pi installation/updates use `npm install --global --ignore-scripts @earendil-works/pi-coding-agent@latest` (Node.js 22.19+). Builds default to `PI_AGENT_VERSION=latest`; set an exact version in `.env` if needed. Docker cache does not track npm latest changes: use the terminal updater for a new release. Existing CLI HOME volumes are never overwritten by rebuilt images; click **Install** if an older HOME has no Pi. Pi authentication status checks only the chosen provider, without refreshing credentials or printing keys; an unset default shows setup instructions. Pi full mode has no built-in sandbox or per-tool approval prompts; use trusted private deployments only.
 

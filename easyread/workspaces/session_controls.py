@@ -10,6 +10,7 @@ from functools import wraps
 from pathlib import Path
 import threading
 
+from ..app.i18n import tr
 from . import session_cli as cli, session_reasoning as reasoning, session_terminal as term
 from .codex_runtime import RETAIN_GOALS
 
@@ -107,6 +108,9 @@ def terminal(sessions, pid, sid, access=None, access_sid=None):
             raise cli.SessionError("conflict", "Native terminal belongs to another access session", 409) from None
         if existing:
             return {"url": existing, "engine": record["engine"], "native_id": record.get("native_id", "")}
+        if record.get("engine") == "agy":
+            raise cli.SessionError("capability_unavailable",
+                                   tr("Antigravity CLI 工作区会话暂不支持内嵌原生终端同步，请使用图形界面对话或设置页终端"), 409)
         require_native_sync(record)
         require_idle(sessions, pid, sid, record)
     reason = term.unavailable_reason()

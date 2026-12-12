@@ -184,6 +184,29 @@ test('installed CLI with failed version probe is not shown as missing or perpetu
   }
 });
 
+test('Antigravity CLI card supports install, update, login and status actions', async () => {
+  const f = fixture(), tab = f.PR.settingsTabs.terminal;
+  f.state.cliStatus = { items: [{ id: 'agy', installed: false }] };
+  let html = tab.render(f.state);
+  assert.match(html, /Antigravity CLI/);
+  assert.match(html, /data-cli-action="agy-install"/);
+  assert.match(html, /data-cli-action="agy-login" disabled/);
+  assert.match(html, /agy login --no-browser/);
+  f.state.cliStatus = { items: [{ id: 'agy', installed: true, version: '1.5.30' }] };
+  html = tab.render(f.state);
+  assert.match(html, /1\.5\.30/);
+  assert.match(html, /data-cli-action="agy-update"/);
+  assert.match(html, /data-cli-action="agy-status"/);
+  assert.doesNotMatch(html, /data-cli-action="agy-login" disabled|data-cli-action="agy-install"/);
+  for (const action of ['agy-install', 'agy-update', 'agy-login', 'agy-status']) {
+    const g = fixture(); g.button.dataset.cliAction = action;
+    const opening = g.click(); await flush();
+    assert.deepEqual(JSON.parse(JSON.stringify(g.calls[0])), { url: '/api/terminal/open', body: { action } });
+    g.pending[0]({ url: '/terminal/agy/' }); await opening;
+    assert.equal(g.mount.frame.src, '/terminal/agy/');
+  }
+});
+
 test('settings-terminal: application theme changes the existing runtime without reopening or remounting', async () => {
   const f = fixture(), tab = f.PR.settingsTabs.terminal;
   await tab.mount(f.state, f.root);

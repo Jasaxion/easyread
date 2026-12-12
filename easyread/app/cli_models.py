@@ -163,10 +163,26 @@ def listing() -> dict:
     return catalog
 
 
+def agy_default() -> str:
+    """Read Antigravity CLI's saved default model label without running a turn."""
+    source = Path.home() / ".gemini" / "antigravity-cli" / "settings.json"
+    try:
+        if source.is_file() and not source.is_symlink() and source.stat().st_size <= 1024 * 1024:
+            settings = json.loads(source.read_text(encoding="utf-8-sig"))
+            model = settings.get("model") if isinstance(settings, dict) else ""
+            if isinstance(model, str) and 0 < len(model.strip()) <= 120:
+                return model.strip()
+    except (OSError, ValueError):
+        pass
+    return chat_models.actual_of("last-default:agy") or ""
+
+
 def default_model(engine: str) -> str:
     if engine == "pi":
         from . import pi_models
         return pi_models.default_model()
+    if engine == "agy":
+        return agy_default()
     if engine == "claude":
         return claude_default()
     if engine == "codex":

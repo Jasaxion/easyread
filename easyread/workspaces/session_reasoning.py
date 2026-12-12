@@ -10,6 +10,7 @@ from . import session_cli as cli
 LEVELS = {
     "codex": ("none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"),
     "claude": ("low", "medium", "high", "xhigh", "max"),
+    "agy": ("low", "medium", "high", "xhigh", "max"),
     "pi": ("off", "minimal", "low", "medium", "high", "xhigh", "max"),
 }
 CODEX_EFFORT = re.compile(r"[a-z][a-z0-9_-]{0,31}")

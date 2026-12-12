@@ -6,7 +6,7 @@ SCRIPT = r'''#!/bin/sh
 set -eu
 if [ "${1:-}" = "--check" ]; then
     if [ "$#" -lt 2 ] || [ "$#" -gt 4 ]; then
-        echo "Usage: sh easyread-remote-setup.sh --check /absolute/workspace [codex|claude|pi] [/absolute/venv/bin/python]" >&2
+        echo "Usage: sh easyread-remote-setup.sh --check /absolute/workspace [codex|claude|agy|pi] [/absolute/venv/bin/python]" >&2
         exit 2
     fi
     exec "${4:-python3}" -m easyread.workspaces.remote_worker --check --workspace "$2" --engine "${3:-codex}"
@@ -40,6 +40,7 @@ This guide does not install packages, change your shell or copy credentials.
 3. Install your selected agent CLI using its official instructions:
      Codex: https://developers.openai.com/codex/cli
      Claude Code: https://code.claude.com/docs/en/setup
+     Antigravity CLI: https://antigravity.google/docs/cli
      Pi: https://github.com/badlogic/pi-mono/tree/main/packages/coding-agent
    Authenticate on the REMOTE host with that CLI. EasyRead does not transfer
    your local provider keys, deployment environment, SSH agent or CLI auth.

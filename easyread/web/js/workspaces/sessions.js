@@ -208,7 +208,7 @@
   S.create = async () => {
     const dialog = W.modal(PR.t("新建 / 恢复原生会话")), form = PR.el("form");
     const engine = PR.el("select", { class: "input", required: true });
-    ["codex", "claude", "pi"].forEach(id => {
+    ["codex", "claude", "agy", "pi"].forEach(id => {
       const found = S.engines.find(item => item.id === id);
       engine.append(PR.el("option", { value: id, disabled: found?.installed === false, text: W.engineName(id) + (found?.installed === false ? " · " + PR.t("未安装") : found?.version ? " · " + found.version : "") }));
     });

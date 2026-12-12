@@ -224,6 +224,9 @@ class Sessions:
         return {"sessions": True, "engines": {"codex": codex,
                     "claude": {"goal": False, "steer": False, "follow_up": False, "commands": False,
                                "user_input": False, "adapter": "claude_exec"},
+                    "agy": {"goal": False, "steer": False, "follow_up": False, "commands": False,
+                            "user_input": False, "terminal": False, "project_mcp": False,
+                            "native_configuration": True, "adapter": "agy_headless"},
                     "pi": pi_sessions.capabilities()}, "terminal": term.enabled(),
                 "terminal_reason": term.unavailable_reason(), "mcp": True,
                 "cli_isolation": cli.isolation_enabled()}
@@ -309,7 +312,7 @@ class Sessions:
                       "title": title or tr("会话 {n}", n=len(data["sessions"]) + 1),
                       "state": "idle", "created": now, "updated": now, "messages": [], "events": [],
                       "error": "", "usage": {}, "resumed": bool(requested),
-                      "cli_isolated": engine == "pi" or cli.isolation_enabled()}
+                      "cli_isolated": engine in ("pi", "agy") or cli.isolation_enabled()}
             if requested:
                 path = cli.transcript(engine, self._native_home(pid, record), native_id, self.store.root(pid))
                 record["messages"] = cli.transcript_messages(engine, cli.read_transcript(path))
@@ -669,6 +672,9 @@ class Sessions:
         try:
             root, meta = Path(self.store.root(pid)), Path(self.store.meta(pid))
             env, cli_home, _ = cli.launch_env(meta, engine, record.get("cli_isolated"))
+            if engine == "agy" and record.get("imported"):
+                raise SessionError("capability_unavailable",
+                                   tr("导入的 Antigravity 会话保留历史记录，但原生 SQLite 会话库不随项目迁移；请新建会话继续研究"), 409)
             native_id = record.get("native_id") or ""
             resume = bool(native_id) and bool(cli.transcript(engine, cli_home, native_id, root))
             if not resume and (record.get("resumed") or record.get("native_started")
@@ -706,7 +712,10 @@ class Sessions:
                 timer.daemon = True
                 timer.start()
             try:
-                proc.stdin.write(message)
+                payload = message
+                if engine == "agy":
+                    payload = json.dumps({"event": "user", "message": {"content": message}}, ensure_ascii=False) + "\n"
+                proc.stdin.write(payload)
                 proc.stdin.close()
             except (OSError, ValueError):
                 pass
@@ -718,6 +727,12 @@ class Sessions:
                     pending, last_flush, flushed_text = [], time.monotonic(), stream.text
             code = proc.wait()
             drain.join(timeout=2)
+            if engine == "agy" and stream.native_id:
+                user = next((item for item in reversed(record.get("messages", []))
+                             if item.get("turn_id") == job.turn_id and item.get("role") == "user"), {})
+                path = cli.transcript_target("agy", cli_home, stream.native_id, root)
+                cli.agy_append_turn(path, stream.native_id, root, user.get("content", message),
+                                    stream.text if stream.finished else "")
         except Exception as error:  # Worker failures must remain visible and release resources.
             log.warning("研究项目会话启动失败：%s", error)
             stderr.append(str(error))
@@ -829,7 +844,7 @@ class Sessions:
     def _summary(self, pid: str, record: dict) -> dict:
         out = {k: v for k, v in record.items() if k not in
                ("messages", "events", "pending_requests", "terminal_tracking", "runtime_released_generation", "history_before", "has_more")}
-        out["adapter"] = {"codex": "codex_app_server", "claude": "claude_exec", "pi": "pi_rpc"}[record["engine"]]
+        out["adapter"] = {"codex": "codex_app_server", "claude": "claude_exec", "agy": "agy_headless", "pi": "pi_rpc"}[record["engine"]]
         out.pop("capability_mode", None)  # Retire pre-release mode metadata; workspace CLI is always native.
         out["reasoning_effort"] = record.get("reasoning_effort", "")
         out["goal"] = record.get("goal")
@@ -865,7 +880,7 @@ class Sessions:
 
     def _engine(self, value) -> str:
         if value not in cli.ENGINES:
-            raise SessionError("invalid_parameter", "Choose Codex, Claude Code or Pi Agent")
+            raise SessionError("invalid_parameter", "Choose Codex, Claude Code, Antigravity CLI or Pi Agent")
         return value
 
     def _title(self, value, required: bool) -> str:

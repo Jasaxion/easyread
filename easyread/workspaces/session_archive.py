@@ -35,7 +35,7 @@ VERSION = 2
 MAX_BYTES = 512 * 1024 * 1024
 MAX_ENTRIES = 50000
 SID = re.compile(r"[a-z0-9]{6,32}")
-ADAPTERS = {"codex": "codex-durable-state-1", "claude": "claude-project-state-1", "pi": "pi-session-jsonl-v3-1"}
+ADAPTERS = {"codex": "codex-durable-state-1", "claude": "claude-project-state-1", "agy": "agy-project-transcript-1", "pi": "pi-session-jsonl-v3-1"}
 EXCLUSIONS = [
     "Host authentication, configuration, configuration backups and inherited capabilities",
     "Shell/environment snapshots and runtime process registries/locks",
@@ -45,10 +45,12 @@ EXCLUSIONS = [
 DURABLE_DIRS = {
     "codex": {"sessions", "archived_sessions", "tasks", "subagents", "file-history", "memories", "attachments"},
     "claude": {"projects", "tasks", "todos", "file-history", "session-memory", "plans"},
+    "agy": {"sessions"},
     "pi": {"sessions"},
 }
-DURABLE_FILES = {"codex": {"history.jsonl", "session_index.jsonl"}, "claude": {"history.jsonl"}, "pi": set()}
+DURABLE_FILES = {"codex": {"history.jsonl", "session_index.jsonl"}, "claude": {"history.jsonl"}, "agy": set(), "pi": set()}
 EXCLUDED = {
+    "agy": {".inheritance.json", "auth.json", "settings.json", "models.json", "mcp.json"},
     "pi": {".inheritance.json", "auth.json", "settings.json", "models.json", "mcp.json", "trust.json"},
     "codex": {".inheritance.json", ".sandbox_migration", "models_cache.json", "version.json", "cache", "log",
               "logs_2.sqlite", "thread-writer-locks", "shell_snapshots", "tmp", ".tmp", "feedback"},
@@ -121,10 +123,11 @@ def _kind(engine, relative):
     top = relative.split("/")[0]
     if _excluded(engine, top):
         return "excluded"
-    if engine == "pi" and top == "sessions":
-        if relative == "sessions" or re.fullmatch(r"sessions/[A-Za-z0-9T_.:-]+\.jsonl", relative):
+    if engine in ("agy", "pi") and top == "sessions":
+        pattern = r"sessions/[A-Za-z0-9T_.:-]+\.jsonl"
+        if relative == "sessions" or re.fullmatch(pattern, relative):
             return "durable"
-        fail("Unsupported Pi session path: " + relative)
+        fail("Unsupported native session path: " + relative)
     if top in DURABLE_DIRS[engine] or top in DURABLE_FILES[engine]:
         return "durable"
     if engine == "codex" and re.sub(r"-(wal|shm|journal)$", "", top) in SQLITE_TABLES:
@@ -271,6 +274,11 @@ def _transcript_identity(engine, path, root):
         if not path.name.endswith("_" + native_id + ".jsonl") or Path(records[0]["cwd"]).resolve() != Path(root).resolve():
             fail("Invalid Pi session ownership or filename")
         return native_id
+    if engine == "agy":
+        native_id = next((r.get("id") or r.get("sessionId") for r in records if r.get("id") or r.get("sessionId")), "")
+        if path.name != native_id + ".jsonl" or Path(cli._old_cwd(records)).resolve() != Path(root).resolve():
+            fail("Invalid Antigravity session ownership or filename")
+        return native_id
     if engine == "codex":
         meta = next(r["payload"] for r in records if r["type"] == "session_meta")
         return meta.get("id") or meta["session_id"]
@@ -282,12 +290,13 @@ def _inspect_home(engine, home, root):
     ids = set()
     for path, metadata in _walk(home):
         relative = path.relative_to(home).as_posix()
-        if engine == "pi":
-            _kind(engine, relative)
+        if engine in ("agy", "pi"):
+            if _kind(engine, relative) == "excluded":
+                continue
             if stat.S_ISREG(metadata.st_mode):
                 native_id = _transcript_identity(engine, path, root)
                 if native_id in ids:
-                    fail("Duplicate Pi session identity")
+                    fail("Duplicate native session identity")
                 ids.add(native_id)
             continue
         if not stat.S_ISREG(metadata.st_mode):

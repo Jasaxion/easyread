@@ -235,6 +235,9 @@ def stream(ecfg: dict, text: str, cwd: Path, cancel: threading.Event, on_model=N
             text += qa_capabilities.prompt_guidance(selected, e) if selected else chat_tools.research_prompt(e)
         if e == "claude":
             yield from _stream_claude(ecfg["claude"], text, cwd, cancel, on_model, meter)
+        elif e == "agy":
+            options = ecfg if selected else chat_tools.for_chat(ecfg)
+            yield from _stream_agy(options["agy"], text, cwd, cancel, on_model, meter)
         elif e == "openai":
             yield from openai_api.stream(ecfg["openai"], text, cancel, meter, images=images)
         else:  # codex 没有逐字输出，整段给；不拉起用户的 MCP 和用不到的功能（见 codex_lean）
@@ -337,3 +340,73 @@ def _stream_once(args: list[str], text: str, cwd: Path, cancel, on_model=None, m
         if proc.poll() is None:
             proc.kill()
         done.set()  # 让 kill_on_cancel 线程退出
+
+
+def _stream_agy(c: dict, text: str, cwd: Path, cancel, on_model=None, meter=None) -> Iterator[str]:
+    """Stream Antigravity CLI step_update text deltas live for Reader Q&A."""
+    from ..engines import agent_cli
+    from . import chat_models
+    exe = agent_cli.path("agy", c)
+    if not exe:
+        raise engines.EngineError(tr("找不到 {name} 命令：{cmd}（先装好并登录）", name="Antigravity CLI", cmd=c.get("command") or "agy"))
+    args = [exe, *agent_cli.build_args("agy", c)]
+    proc = engines._popen(args, cwd)
+    proc.stdin.write(json.dumps({"event": "user", "message": {"content": text}}, ensure_ascii=False) + "\n")
+    proc.stdin.close()
+    done = threading.Event()
+
+    def kill_on_cancel():
+        while not done.wait(0.2):
+            if cancel.is_set():
+                if proc.poll() is None:
+                    proc.kill()
+                return
+
+    threading.Thread(target=kill_on_cancel, daemon=True).start()
+    got = False
+    try:
+        for line in proc.stdout:
+            if cancel.is_set():
+                raise engines.Cancelled()
+            try:
+                ev = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if not isinstance(ev, dict):
+                continue
+            kind = ev.get("event")
+            if kind == "init":
+                init = ev.get("init") if isinstance(ev.get("init"), dict) else {}
+                model = init.get("model") or ev.get("model") or ""
+                if isinstance(model, str) and 0 < len(model.strip()) <= 120:
+                    clean = model.strip()
+                    if on_model:
+                        on_model(clean)
+                    if not c.get("model"):
+                        chat_models.remember("last-default:agy", clean)
+            elif kind == "step_update":
+                update = ev.get("step_update") if isinstance(ev.get("step_update"), dict) else {}
+                delta = update.get("text_delta")
+                if isinstance(delta, str) and delta:
+                    got = True
+                    yield delta
+            elif kind == "result":
+                res = ev.get("result") if isinstance(ev.get("result"), dict) else {}
+                used = agent_cli._usage(res.get("usage"), "cache_read_tokens")
+                if meter is not None and used:
+                    meter.add(**used)
+                if res.get("status") != "SUCCESS":
+                    raise engines.EngineError(tr("{name} 没有给出结果：{msg}", name="Antigravity CLI",
+                                                 msg=str(res.get("error") or res.get("status") or "")))
+                if not got and res.get("response"):
+                    yield str(res["response"])
+                return
+        err = proc.stderr.read()[-400:]
+        if cancel.is_set():
+            raise engines.Cancelled()
+        if not got:
+            raise engines.EngineError(tr("{name} 没有给出结果：{msg}", name="Antigravity CLI", msg=err or ""))
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+        done.set()

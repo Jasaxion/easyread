@@ -9,7 +9,7 @@ Remote projects use the same EasyRead UI, with files, Git, Beads, LaTeX, model c
 The backend, including a Docker container, is an ordinary operating-system environment. Connections use **OpenSSH**, and terminals reuse **ttyd + PTY + WebSocket**. No dinotty installation, terminal sidecar or alternative SSH library is required.
 
 1. Open **SSH servers** and download the environment script. It prints instructions by default; review and perform installation yourself. `--check` diagnoses readiness. You may use your own local/remote terminals for installation, login and connectivity troubleshooting.
-2. Prepare Python 3.10+, Git, supported official Beads (`bd`), Dolt, `latexmk`, `pdflatex` and your chosen Codex, Claude Code or Pi. Install other TeX engines/packages and BibTeX/Biber as needed. The existing `scripts/install_workspace_deps.py --install` installs checksum-verified bd/Dolt releases.
+2. Prepare Python 3.10+, Git, supported official Beads (`bd`), Dolt, `latexmk`, `pdflatex` and your chosen Codex, Claude Code, Antigravity CLI or Pi. Install other TeX engines/packages and BibTeX/Biber as needed. The existing `scripts/install_workspace_deps.py --install` installs checksum-verified bd/Dolt releases.
 3. Install the **same EasyRead source** remotely, preferably in a venv. Both protocol and source fingerprint must match; a matching version number is insufficient. Configure remote Agent login, Git identity and networking yourself.
 4. Create a dedicated writable absolute workspace without symlink ancestors. Files live under `<configured directory>/workspace/<project-id>`, private state under `<configured directory>/.research-workspaces/<project-id>`. Do not let two EasyRead services own the same remote workspace.
 5. On the **deployment host/container**, configure dedicated keys and verified `known_hosts` as the EasyRead service account. The form accepts a local private-key path, not passwords or key contents; a local ssh-agent may also authenticate. Host-key verification is enforced and agent forwarding is disabled.
@@ -85,7 +85,7 @@ curl --fail -H "Authorization: Bearer $EASYREAD_CODE" "$EASYREAD_BASE/api/v1/doc
 codex mcp add easyread --url "$EASYREAD_BASE/mcp" --bearer-token-env-var EASYREAD_CODE
 ```
 
-Claude Code can use the [standard HTTP MCP JSON configuration](open-api.md#mcp-连接). Pi uses the user's installed MCP extension or API skill. Configure the remote account's native CLI HOME and reopen the session. EasyRead preserves that configuration and no longer automatically injects a restricted snapshot MCP into remote Codex/Claude. Missing setup is explained rather than substituting old snapshots for live content.
+Claude Code and Antigravity CLI can use the [standard HTTP MCP JSON configuration](open-api.md#mcp-连接). Pi uses the user's installed MCP extension or API skill. Configure the remote account's native CLI HOME and reopen the session. EasyRead preserves that configuration and no longer automatically injects a restricted snapshot MCP into remote Codex/Claude. Missing setup is explained rather than substituting old snapshots for live content.
 
 The URL must be reachable from the remote host. Its `localhost` refers to itself; use the deployment URL, VPN or user-managed standard SSH port forwarding. Use HTTPS for network access and retain existing Host/access protection. Legacy snapshot files are preserved as user data but are not the default library source.
 

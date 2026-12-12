@@ -128,8 +128,8 @@ class RemoteServers:
                 conn.last_used = time.monotonic()
 
     def check(self, sid, engine='codex'):
-        if engine not in ('codex', 'claude', 'pi'):
-            raise WorkspaceError('Choose Codex, Claude Code or Pi Agent')
+        if engine not in ('codex', 'claude', 'agy', 'pi'):
+            raise WorkspaceError('Choose Codex, Claude Code, Antigravity CLI or Pi Agent')
         config = self.registry.server(sid)
         try:
             with self.connection(sid) as conn:

@@ -196,6 +196,11 @@ test('sessions: runtime gates and Stop follow HTTP state without losing cross-se
   assert.equal(node('ws-terminal-stop').hidden, false); assert.equal(node('ws-cancel').hidden, true);
   assert.equal(W.sessionSettings.available(), false); assert.equal(node('ws-history-older').disabled, false);
   assert.match(node('ws-terminal-note').textContent, /终端运行中/);
+  Object.assign(S.current, { engine: 'agy', terminal_open: false, state: 'idle', capabilities: { goal: false, steer: false, user_input: false, terminal: false } });
+  S.render();
+  assert.equal(node('ws-terminal').disabled, true, 'Antigravity CLI disables per-session workspace terminal sync');
+  assert.match(node('ws-terminal').title, /Antigravity CLI/);
+  assert.equal(node('ws-send').disabled, false, 'Antigravity CLI keeps ordinary chat execution enabled');
 });
 
 test('native input admission keeps Respond and Stop reachable without duplicate input', () => {
