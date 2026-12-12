@@ -255,3 +255,19 @@ class PublicAPITest(unittest.TestCase):
                         missing = await client.call_tool("get_document", {"document_id": "absent"})
                         self.assertTrue(missing.isError)
         asyncio.run(check())
+
+    def test_warm_public_documents_and_categories_reuse_summary_cache(self):
+        from easyread.library.store import Workspace
+        self.assertEqual(self.request("GET", "/api/v1/documents")[0], 200)
+        with patch.object(Workspace, "load", side_effect=AssertionError("unexpected JSON read")):
+            docs = self.request("GET", "/api/v1/documents?category=Parent")[1]
+            self.assertEqual(docs["total"], 1)
+            self.assertTrue(docs["items"][0]["links"]["web_url"].endswith("/read/" + self.ws.id))
+            with patch("easyread.server.public_api.prefs.load", return_value={"library": {"cats": ["Empty"]}}):
+                cats = self.request("GET", "/api/v1/categories")[1]["items"]
+            self.assertEqual([x["path"] for x in cats], ["Empty", "Parent", "Parent/Child"])
+
+    def test_handler_log_message_handles_single_arg_timeout_without_index_error(self):
+        handler = server.Handler.__new__(server.Handler)
+        handler.address_string = lambda: "127.0.0.1"
+        handler.log_message("Request timed out: %r", TimeoutError("timed out"))
