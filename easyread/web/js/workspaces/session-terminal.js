@@ -3,6 +3,13 @@
   "use strict";
   const T = W.sessionTerminal = {}, frames = new Map(), opening = new Set();
   const owns = id => frames.has(id) || opening.has(id);
+  const engineSupportsTerminal = (S, session) => {
+    if (!session) return true;
+    const engine = S.engines?.find?.(item => item.id === session.engine);
+    if (engine?.capabilities?.terminal === false) return false;
+    const perSession = session.capabilities?.terminal ?? S.capabilities?.engines?.[session.engine]?.terminal;
+    return perSession !== false;
+  };
   T.owns = owns;
   T.url = value => {
     const url = new URL(value, location.href);
@@ -29,7 +36,7 @@
     const entry = frames.get(id);
     if (entry) { entry.visible = !entry.visible; S.render(); if (entry.visible) W.focusWorkspaceCompanion?.(); return; }
     // Reopening an existing terminal is allowed, but must never cancel GUI work.
-    if (!session.terminal_open && (S.loadError || session.native_sync_warning || W.sessionOwnsWork(session))) return;
+    if (!session.terminal_open && (!engineSupportsTerminal(S, session) || S.loadError || session.native_sync_warning || W.sessionOwnsWork(session))) return;
     opening.add(id); S.render();
     try {
       const data = await S.mutate(id, "terminal", {}), url = T.url(data.url);
@@ -65,13 +72,15 @@
     W.$("ws-chat-label").textContent = visible ? PR.t("终端") : PR.t("问 AI");
     W.$("ws-terminal-frames").hidden = !visible;
     W.$("ws-session-gui").hidden = visible;
-    const button = W.$("ws-terminal"), available = W.capabilities.terminal?.available;
+    const button = W.$("ws-terminal"), engineSupported = engineSupportsTerminal(S, session);
+    const available = W.capabilities.terminal?.available && engineSupported;
     W.setIcon("ws-terminal", visible ? "back" : "log", visible ? PR.t("返回图形界面") : PR.t("显示原生终端"));
     button.setAttribute("aria-pressed", String(visible));
     button.disabled = !id || pending || (!entry && (!available || (!active && (!!S.loadError || !!session?.native_sync_warning || W.sessionOwnsWork(session)))));
     const note = W.$("ws-terminal-note");
     note.textContent = active && !visible ? PR.t("终端运行中，停止后可继续问答。") : "";
-    if (!available) button.title = W.capabilities.terminal?.reason || PR.t("原生终端需要服务器安装 ttyd；聊天仍可使用完整 Agent 工具。");
+    if (!engineSupported) button.title = PR.t("Antigravity CLI 工作区会话暂不支持内嵌原生终端同步，请使用图形界面对话或设置页终端");
+    else if (!W.capabilities.terminal?.available) button.title = W.capabilities.terminal?.reason || PR.t("原生终端需要服务器安装 ttyd；聊天仍可使用完整 Agent 工具。");
     note.hidden = !note.textContent;
     W.setIcon("ws-terminal-stop", "stop", PR.t("停止并关闭终端"));
     W.$("ws-terminal-stop").hidden = !active;

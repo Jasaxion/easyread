@@ -17,6 +17,7 @@ from ..app import config, proxy
 from ..app.i18n import tr
 
 ACTIONS = {"shell", "claude-login", "codex-login", "claude-status", "codex-status", "claude-update", "codex-update",
+           "agy-login", "agy-status", "agy-install", "agy-update",
            "pi-login", "pi-status", "pi-install", "pi-update"}
 
 
@@ -150,7 +151,7 @@ class Terminals:
 
 def status():
     items = []
-    for name in ("claude", "codex", "pi"):
+    for name in ("claude", "codex", "agy", "pi"):
         exe = shutil.which(name)
         version, error = "", ""
         if exe:

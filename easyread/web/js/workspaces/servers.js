@@ -19,7 +19,7 @@
   const setupLink = () => PR.el("a", { class: "btn sm line", href: base + "/setup-script", download: "easyread-remote-setup.sh", text: PR.t("下载环境配置脚本") });
   const engineSelect = () => {
     const select = PR.el("select", { class: "input", "aria-label": PR.t("待验证的 Agent") });
-    ["codex", "claude", "pi"].forEach(id => select.append(PR.el("option", { value: id, text: W.engineName(id) })));
+    ["codex", "claude", "agy", "pi"].forEach(id => select.append(PR.el("option", { value: id, text: W.engineName(id) })));
     return select;
   };
   S.report = (box, data) => {

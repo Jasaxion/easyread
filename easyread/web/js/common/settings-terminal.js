@@ -15,13 +15,15 @@
     return item.version || (item.installed === true ? PR.t("已安装（未返回版本号）") : scanned ? PR.t("未获取检测结果") : PR.t("正在检测…"));
   }
   function cardsHtml(s) {
-    return ["claude", "codex", "pi"].map(id => {
+    return ["claude", "codex", "agy", "pi"].map(id => {
       const item = s.cliStatus?.items?.find(item => item.id === id) || { id };
       const missing = item.installed === false;
-      return '<article class="cli-card"><div class="cli-avatar">' + (id === "claude" ? '✳' : id === "pi" ? 'π' : '›_') + '</div><div class="cli-card-copy"><h4>' + PR.cliName(id) + '</h4><p>' + PR.esc(versionLabel(item, !!s.cliStatus)) + '</p></div><div class="cli-card-actions">' +
+      const avatar = id === "claude" ? '✳' : id === "pi" ? 'π' : id === "agy" ? '✦' : '›_';
+      const installable = (id === "pi" || id === "agy") && missing;
+      return '<article class="cli-card"><div class="cli-avatar">' + avatar + '</div><div class="cli-card-copy"><h4>' + PR.cliName(id) + '</h4><p>' + PR.esc(versionLabel(item, !!s.cliStatus)) + '</p></div><div class="cli-card-actions">' +
         '<button class="btn sm" data-cli-action="' + id + '-login"' + (missing ? ' disabled' : '') + '>' + PR.t("登录") + '</button><button class="btn sm line" data-cli-action="' + id + '-status"' + (missing ? ' disabled' : '') + '>' + PR.t("登录状态") + '</button>' +
-        (id === "pi" && missing ? '<button class="btn sm line" data-cli-action="pi-install">' + PR.t("安装") : '<button class="btn sm line" data-cli-action="' + id + '-update">' + PR.t("更新")) + '</button></div>' +
-        (id === "pi" ? PR.piInstallHelp() : '') + '</article>';
+        (installable ? '<button class="btn sm line" data-cli-action="' + id + '-install">' + PR.t("安装") : '<button class="btn sm line" data-cli-action="' + id + '-update">' + PR.t("更新")) + '</button></div>' +
+        (id === "pi" ? (PR.piInstallHelp ? PR.piInstallHelp() : '') : id === "agy" ? (PR.agyInstallHelp ? PR.agyInstallHelp() : '') : '') + '</article>';
     }).join('');
   }
   function scanLabel(s) {

@@ -200,6 +200,16 @@ class WorkspaceSessionsTest(unittest.TestCase):
         if not checked:
             self.skipTest("Native CLIs are not installed")
 
+    def test_installed_agy_accepts_generated_help_arguments(self):
+        exe = cli.executable("agy")
+        if not exe:
+            self.skipTest("Antigravity CLI is not installed")
+        for resume in (False, True):
+            command = cli.argv("agy", exe=exe, prompt_stdin=True, native_id=cli.new_native_id("agy"),
+                               resume=resume, root=self.base, libroot=self.store.libroot, pid=self.pid)
+            done = subprocess.run(command + ["--help"], capture_output=True, text=True, timeout=15)
+            self.assertEqual(done.returncode, 0, done.stderr[:500])
+
     def test_recovery_is_durable(self):
         record = self.create()
         self.sessions._commit(self.pid, lambda data: data["sessions"][record["id"]].update(state="running"))
@@ -296,6 +306,13 @@ class WorkspaceSessionsTest(unittest.TestCase):
         for engine in cli.ENGINES:
             record = self.create(engine)
             sid = record["id"]
+            if engine == "agy":
+                with patch.object(term, "unavailable_reason", return_value=""), patch.object(cli, "executable", return_value=engine):
+                    with self.assertRaises(SessionError) as ctx:
+                        self.sessions.terminal(self.pid, sid)
+                self.assertEqual(ctx.exception.code, "capability_unavailable")
+                self.assertEqual(ctx.exception.status, 409)
+                continue
             with patch.object(term, "unavailable_reason", return_value=""), patch.object(cli, "executable", return_value=engine):
                 self.sessions.terminal(self.pid, sid)
             args = self.sessions.terminals.calls[-1]["argv"]
@@ -512,6 +529,156 @@ class WorkspaceSessionsTest(unittest.TestCase):
             self.assertNotIn(old, relocated)
             cli.validate_transcript(engine, relocated, new)
             self.assertEqual(len(cli.transcript_messages(engine, relocated)), 2)
+
+    def test_antigravity_stream_and_project_transcript(self):
+        native_id = cli.new_native_id("agy")
+        stream = cli.Stream("agy")
+        self.assertEqual(stream.feed(json.dumps({
+            "event": "init", "conversation_id": native_id,
+            "init": {"model": "gemini-4-neon-high", "permission_mode": "always-proceed"}}))[0]["kind"], "init")
+        updates = stream.feed(json.dumps({
+            "event": "step_update", "step_update": {"conversation_id": native_id,
+                "step_type": "agent_response", "state": "ACTIVE", "text_delta": "answer"}}))
+        self.assertEqual(updates[0]["text"], "answer")
+        # Repeated ACTIVE tool updates deduplicate; fast DONE-only tools emit both tool and tool_result.
+        first_active = stream.feed(json.dumps({
+            "event": "step_update", "step_update": {"conversation_id": native_id, "step_index": 3,
+                "step_type": "tool", "state": "ACTIVE", "tool_name": "run_command",
+                "tool_info": {"name": "run_command", "parameters": {"CommandLine": "ls"}}}}))
+        second_active = stream.feed(json.dumps({
+            "event": "step_update", "step_update": {"conversation_id": native_id, "step_index": 3,
+                "step_type": "tool", "state": "ACTIVE", "tool_name": "run_command",
+                "tool_info": {"name": "run_command", "parameters": {"CommandLine": "ls"}}}}))
+        done_active = stream.feed(json.dumps({
+            "event": "step_update", "step_update": {"conversation_id": native_id, "step_index": 3,
+                "step_type": "tool", "state": "DONE", "tool_name": "run_command",
+                "tool_info": {"name": "run_command", "output": "README.md\n"}}}))
+        direct_done = stream.feed(json.dumps({
+            "event": "step_update", "step_update": {"conversation_id": native_id, "step_index": 4,
+                "step_type": "tool", "state": "DONE", "tool_name": "view_file",
+                "tool_info": {"name": "view_file", "parameters": {"Path": "a.txt"}, "output": "ok"}}}))
+        self.assertEqual([e["kind"] for e in first_active], ["tool"])
+        self.assertEqual(second_active, [])
+        self.assertEqual([e["kind"] for e in done_active], ["tool_result"])
+        self.assertEqual([e["kind"] for e in direct_done], ["tool", "tool_result"])
+        result = stream.feed(json.dumps({
+            "event": "result", "result": {"conversation_id": native_id, "status": "SUCCESS",
+                "response": "answer", "usage": {"input_tokens": 9, "cache_read_tokens": 2,
+                "output_tokens": 3, "thinking_tokens": 4}}}))
+        self.assertTrue(result[0]["ok"])
+        self.assertEqual(stream.usage, {"input": 9, "cached": 2, "output": 7, "cost_usd": None})
+        argv = cli.argv("agy", exe="agy", prompt_stdin=True, native_id=native_id, resume=True,
+                        model="gemini-4-neon-high", reasoning_effort="high")
+        self.assertEqual(argv[:5], ["agy", "--input-format", "stream-json", "--output-format", "stream-json"])
+        self.assertIn("--conversation", argv); self.assertIn("--effort", argv)
+        env, cli_home, isolated = cli.launch_env(self.store.meta(self.pid), "agy")
+        self.assertTrue(isolated)
+        self.assertEqual(env.get("HOME"), os.environ.get("HOME"))
+        self.assertFalse((cli_home / ".gemini").exists())
+        path = cli.transcript_target("agy", cli_home, native_id, self.store.root(self.pid))
+        cli.agy_append_turn(path, native_id, self.store.root(self.pid), "question", "answer")
+        self.assertEqual([(m["role"], m["content"]) for m in cli.transcript_messages("agy", path.read_text())],
+                         [("user", "question"), ("assistant", "answer")])
+        cli.validate_transcript("agy", path.read_text(), native_id)
+        self.assertEqual(cli.project_transcripts("agy", cli_home, self.store.root(self.pid)), {native_id: path})
+
+    def test_antigravity_headless_multiturn_cancel_and_import_boundary(self):
+        native_id = cli.new_native_id("agy")
+        calls = []
+
+        class AgyProc:
+            def __init__(self, args, lines, gate=None):
+                self.pid = 987655
+                self.stdin = io.StringIO()
+                self.stderr = io.StringIO()
+                self.args = args
+                self.gate = gate
+                self.returncode = None
+                self.stdout = self._iter(lines)
+
+            def _iter(self, lines):
+                for idx, line in enumerate(lines):
+                    yield line
+                    if idx == 0 and self.gate is not None:
+                        self.gate.wait(5)
+                        if self.returncode is not None:
+                            return
+                if self.returncode is None:
+                    self.returncode = 0
+
+            def poll(self):
+                return self.returncode
+
+            def wait(self, timeout=None):
+                if self.gate is not None and not self.gate.wait(timeout):
+                    raise subprocess.TimeoutExpired("fake-agy", timeout)
+                if self.returncode is None:
+                    self.returncode = 0
+                return self.returncode
+
+            def stop(self):
+                self.returncode = -15
+                if self.gate is not None:
+                    self.gate.set()
+
+        record = self.create("agy")
+        sid = record["id"]
+
+        # Turn 1 cancelled after init must still persist ownership transcript so Turn 2 can resume.
+        gate = threading.Event()
+        spawned = threading.Event()
+
+        def spawn_cancel(args, **kwargs):
+            calls.append(args)
+            spawned.set()
+            return AgyProc(args, [
+                json.dumps({"event": "init", "conversation_id": native_id, "init": {"model": "gemini-4-carbon"}}),
+                json.dumps({"event": "result", "result": {"conversation_id": native_id, "status": "SUCCESS", "response": "late"}}),
+            ], gate=gate)
+
+        with patch.object(cli, "executable", return_value="fake-agy"), \
+                patch("easyread.workspaces.sessions.subprocess.Popen", side_effect=spawn_cancel), \
+                patch.object(cli, "stop_process", side_effect=lambda p: p.stop()):
+            self.sessions.send(self.pid, sid, {"message": "first interrupted"})
+            self.assertTrue(spawned.wait(3))
+            cancelled = self.sessions.cancel(self.pid, sid)["session"]
+        self.assertEqual(cancelled["state"], "interrupted")
+        self.assertEqual(cancelled["native_id"], native_id)
+        self.assertNotIn("--conversation", calls[0])
+
+        # Turn 2 resumes the same conversation_id via --conversation.
+        def spawn_resume(args, **kwargs):
+            calls.append(args)
+            return AgyProc(args, [
+                json.dumps({"event": "init", "conversation_id": native_id, "init": {"model": "gemini-4-carbon"}}),
+                json.dumps({"event": "step_update", "step_update": {"conversation_id": native_id, "step_type": "agent_response", "state": "DONE", "text_delta": "resumed ok"}}),
+                json.dumps({"event": "result", "result": {"conversation_id": native_id, "status": "SUCCESS", "response": "resumed ok"}}),
+            ])
+
+        with patch.object(cli, "executable", return_value="fake-agy"), \
+                patch("easyread.workspaces.sessions.subprocess.Popen", side_effect=spawn_resume):
+            self.sessions.send(self.pid, sid, {"message": "second resumed"})
+            self.wait_idle()
+        resumed = self.sessions.get(self.pid, sid)["session"]
+        self.assertEqual(resumed["state"], "idle")
+        self.assertEqual(resumed["messages"][-1]["content"], "resumed ok")
+        self.assertIn("--conversation", calls[1])
+        self.assertEqual(calls[1][calls[1].index("--conversation") + 1], native_id)
+
+        # Imported agy sessions preserve history but refuse host-DB continuation cleanly.
+        dest = self.base / "agy-export"
+        self.sessions.export_state(self.pid, dest)
+        new_pid = self.store.allocate({"name": "Imported Agy"})["id"]
+        self.sessions.import_state(new_pid, dest)
+        with patch.object(cli, "executable", return_value="fake-agy"), \
+                patch("easyread.workspaces.sessions.subprocess.Popen", side_effect=AssertionError("must not spawn for imported agy")):
+            self.sessions.send(new_pid, sid, {"message": "try continue imported"})
+            end = time.monotonic() + 5
+            while self.sessions.busy(new_pid) and time.monotonic() < end:
+                time.sleep(.005)
+        imported_session = self.sessions.get(new_pid, sid)["session"]
+        self.assertEqual(imported_session["state"], "error")
+        self.assertIn("Antigravity", imported_session["error"])
 
     def test_windows_kill_uses_tree_taskkill(self):
         proc = ControlledProcess(cli.new_native_id("codex"))

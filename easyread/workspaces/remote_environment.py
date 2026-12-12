@@ -24,7 +24,7 @@ def capabilities():
 
 def check(workspace, engine='codex'):
     if engine not in session_cli.ENGINES:
-        raise WorkspaceError('Choose Codex, Claude Code or Pi Agent')
+        raise WorkspaceError('Choose Codex, Claude Code, Antigravity CLI or Pi Agent')
     checks = []
 
     def add(name, ok, message, required=True, **details):

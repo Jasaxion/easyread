@@ -76,6 +76,7 @@ ENV HOME=/home/easyread \
 ARG CLAUDE_CODE_VERSION=2.1.309
 ARG CODEX_VERSION=0.169.0
 ARG PI_AGENT_VERSION=latest
+ARG ANTIGRAVITY_CLI_INSTALL=1
 USER easyread
 # The checker changes independently of the heavy dependency install layer.
 COPY docker/check_workspace_runtime.py /usr/local/bin/easyread-check-workspace-runtime
@@ -85,6 +86,11 @@ RUN python /usr/local/bin/easyread-check-workspace-runtime
 # metadata; avoid downloading the latest installer binary before a pinned CLI.
 RUN npm install --global "@anthropic-ai/claude-code@$CLAUDE_CODE_VERSION" "@openai/codex@$CODEX_VERSION" \
     && npm install --global --ignore-scripts "@earendil-works/pi-coding-agent@$PI_AGENT_VERSION" \
+    && if [ "$ANTIGRAVITY_CLI_INSTALL" = "1" ]; then \
+         curl -fsSL --retry 3 https://antigravity.google/cli/install.sh | bash -s -- --dir /home/easyread/.local/bin \
+         && agy --version \
+         && rm -rf /home/easyread/.cache/antigravity; \
+       fi \
     && claude --version && codex --version && pi --version \
     && rm -rf /home/easyread/.npm /home/easyread/.claude/downloads
 # Cache verified CLI installations independently of public model downloads.

@@ -1,15 +1,23 @@
-"""Native Codex / Claude Code adapters and the Pi delegation seam.
+"""Native Codex / Claude Code / Antigravity adapters and the Pi seam.
 
-Pi's policy and native JSONL format live in ``pi_sessions``; unlike the other
-adapters it isolates session storage only and retains the native agent directory.
+Pi's policy and native JSONL format live in ``pi_sessions``; unlike Codex and
+Claude, Pi and Antigravity keep the native agent HOME/configuration untouched
+(preserving host auth, keyring/ADC/API-key settings, skills, MCP, Git and SSH)
+and isolate only project-owned session transcripts under project metadata.
+Antigravity's native conversation store is a host-local SQLite trajectory DB;
+EasyRead keeps a project-owned JSONL ownership transcript beside it so sessions
+can be validated, resumed and archived without copying credentials or mutating
+the user's native HOME.
 
 Each project keeps its own CLI home under the project metadata directory
-(``CODEX_HOME`` / ``CLAUDE_CONFIG_DIR``), so native conversation state belongs to
-the project and can be exported. Host authentication, the user's global config,
-skills and plugins are inherited at launch and never exported. Mutable config
-and credentials are private copies, never written back to the host.
+(``CODEX_HOME`` / ``CLAUDE_CONFIG_DIR`` for Codex and Claude), so native
+conversation state belongs to the project and can be exported. Host
+authentication, the user's global config, skills and plugins are inherited at
+launch and never exported. Mutable config and credentials are private copies,
+never written back to the host.
 
-Verified against codex-cli 0.169.0 and Claude Code 2.1.309:
+Verified against codex-cli 0.169.0, Claude Code 2.1.309 and Antigravity CLI
+1.5.x:
 - ``codex exec --json`` emits ``{"type":"thread.started","thread_id":...}`` first,
   and persists ``$CODEX_HOME/sessions/<y>/<m>/<d>/rollout-<ts>-<id>.jsonl``.
   ``codex exec resume <id>`` replays a relocated rollout file (new id, new cwd)
@@ -37,7 +45,7 @@ from pathlib import Path
 
 from ..app.i18n import tr
 
-ENGINES = ("codex", "claude", "pi")
+ENGINES = ("codex", "claude", "agy", "pi")
 UUID = re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
 MAX_TRANSCRIPT = 64 * 1024 * 1024
 _NO_WINDOW = 0x08000000 if hasattr(subprocess, "CREATE_NO_WINDOW") else 0
@@ -56,6 +64,10 @@ SPECS = {
         "name": "Claude Code", "command": "claude", "home_env": "CLAUDE_CONFIG_DIR", "host_default": ".claude",
         "links": (".claude.json", ".credentials.json", "settings.json", "settings.local.json", "CLAUDE.md",
                   "skills", "plugins", "hooks", "agents", "commands", "output-styles", "keybindings.json"),
+    },
+    "agy": {
+        "name": "Antigravity CLI", "command": "agy", "home_env": "HOME",
+        "host_default": ".gemini/antigravity-cli", "links": (),
     },
 }
 
@@ -123,8 +135,14 @@ def version(engine: str, ttl: float = 300.0) -> str:
 def engine_status(engine: str, terminal: bool) -> dict:
     exe = executable(engine)
     return {"id": engine, "name": SPECS[engine]["name"], "installed": bool(exe), "version": version(engine),
-            "command": exe or "", "capabilities": {"resume": bool(exe), "terminal": bool(exe) and terminal,
-                                                   "mcp": bool(exe), "skills": bool(exe)}}
+            "command": exe or "", "capabilities": {"resume": bool(exe),
+                                                   # Fresh Antigravity TUI sessions do not expose their
+                                                   # conversation ID on a stable stdout protocol; use the
+                                                   # durable headless adapter instead of ambiguous terminal sync.
+                                                   "terminal": bool(exe) and terminal and engine != "agy",
+                                                   "mcp": bool(exe),
+                                                   "project_mcp": bool(exe) and engine not in ("pi", "agy"),
+                                                   "skills": bool(exe)}}
 
 
 # ---------- per-project CLI home ----------
@@ -144,12 +162,12 @@ def project_home(meta: Path, engine: str) -> Path:
 
 def state_home(meta: Path, engine: str, isolated: bool | None = None) -> Path:
     """Resolve state without preparing auth/config (safe for export and import)."""
-    private = engine == "pi" or (isolation_enabled() if isolated is None else isolated)
+    private = engine in ("pi", "agy") or (isolation_enabled() if isolated is None else isolated)
     return project_home(meta, engine) if private else host_home(engine)
 
 
 def home(meta: Path, engine: str, isolated: bool | None = None) -> tuple[Path, bool]:
-    private = engine == "pi" or (isolation_enabled() if isolated is None else isolated)
+    private = engine in ("pi", "agy") or (isolation_enabled() if isolated is None else isolated)
     root = state_home(meta, engine, private)
     if not private:
         return root, False
@@ -158,7 +176,7 @@ def home(meta: Path, engine: str, isolated: bool | None = None) -> tuple[Path, b
             if parent.is_symlink():
                 raise OSError("Private CLI home must not contain symbolic links")
         root.mkdir(parents=True, exist_ok=True, mode=0o700)
-        failed = [] if engine == "pi" else refresh_links(engine, root)
+        failed = [] if engine in ("pi", "agy") else refresh_links(engine, root)
         if failed:
             raise OSError("Cannot inherit native CLI configuration: " + ", ".join(failed))
     except (OSError, NotImplementedError) as error:
@@ -211,6 +229,7 @@ def refresh_links(engine: str, root: Path) -> list[str]:
                 target.unlink()
             elif target.exists() and previous.get(name) == digest:
                 continue
+            target.parent.mkdir(parents=True, exist_ok=True)
             tmp = target.with_name(target.name + ".inherit-tmp")
             tmp.unlink(missing_ok=True)
             with tmp.open("xb") as stream:
@@ -229,9 +248,9 @@ def launch_env(meta: Path, engine: str, isolated: bool | None = None) -> tuple[d
     from ..engines import netcheck
     cli_home, isolated = home(meta, engine, isolated)
     env = dict(netcheck.proxy_env() or os.environ)
-    if engine != "pi":
+    if engine not in ("pi", "agy"):
         env[SPECS[engine]["home_env"]] = str(cli_home)
-    # Pi uses an explicit private --session-dir; leave native config/auth/trust alone.
+    # Pi and Antigravity keep native HOME/config/auth/skills/Git intact; only project transcripts live under cli_home.
     root = Path(__file__).resolve().parents[2]
     if (root / "easyread" / "__init__.py").exists():
         previous = env.get("PYTHONPATH") or ""
@@ -273,7 +292,12 @@ def argv(engine: str, *, exe: str, prompt_stdin: bool, native_id: str | None, re
         from . import pi_sessions
         return pi_sessions.argv(exe=exe, native_id=native_id, resume=resume, cli_home=cli_home, cwd=root,
                                 selected_model=model, reasoning_effort=reasoning_effort)
-    if engine == "codex":
+    if engine == "agy":
+        args = [exe, "--input-format", "stream-json", "--output-format", "stream-json",
+                "--dangerously-skip-permissions"]
+        if resume:
+            args += ["--conversation", str(native_id)]
+    elif engine == "codex":
         args = [exe, "exec"]
         if resume:
             args += ["resume", str(native_id)]
@@ -297,7 +321,7 @@ def argv(engine: str, *, exe: str, prompt_stdin: bool, native_id: str | None, re
 
 
 def project_mcp_args(engine: str, libroot: Path | None, pid: str) -> list[str]:
-    if libroot is None or engine == "pi":
+    if libroot is None or engine in ("pi", "agy"):
         return []
     from ..library.store import read_json
     project = read_json(Path(libroot) / '.research-workspaces' / pid / 'project.json', {})
@@ -320,6 +344,9 @@ def project_mcp_args(engine: str, libroot: Path | None, pid: str) -> list[str]:
 def terminal_argv(engine: str, native_id: str | None, model: str = "", *,
                   resume: bool | None = None, libroot: Path | None = None, pid: str = "",
                   reasoning_effort: str = "", cli_home: Path | None = None, root: Path | None = None) -> list[str]:
+    if engine == "agy":
+        raise SessionError("capability_unavailable",
+                           tr("Antigravity CLI 工作区会话暂不支持内嵌原生终端同步，请使用图形界面对话或设置页终端"), 409)
     exe = executable(engine)
     if not exe:
         raise SessionError("engine_missing", tr("找不到 {name} 命令，请先安装并登录", name=SPECS[engine]["name"]), 409)
@@ -377,7 +404,8 @@ class Stream:
         if not isinstance(event, dict):
             return []
         items = (self._pi.feed(self, event) if self.engine == "pi" else
-                 self._claude(event) if self.engine == "claude" else self._codex(event))
+                 self._claude(event) if self.engine == "claude" else
+                 self._agy(event) if self.engine == "agy" else self._codex(event))
         at = now_iso()
         return [{"at": at, **item} for item in items]
 
@@ -436,6 +464,57 @@ class Stream:
                 out.append({"kind": "tool_result", "id": str(block.get("tool_use_id") or ""),
                             "ok": not block.get("is_error"), "text": _text(block.get("content"))})
         return out
+
+    # -- antigravity --
+    def _agy(self, event: dict) -> list[dict]:
+        kind = event.get("event")
+        if kind == "init":
+            native_id = event.get("conversation_id")
+            if valid_native_id(native_id):
+                self.native_id = native_id
+            init = event.get("init") if isinstance(event.get("init"), dict) else {}
+            self.model = str(init.get("model") or event.get("model") or "")
+            return [{"kind": "init", "session_id": self.native_id, "model": self.model,
+                     "tools": init.get("tools") or [],
+                     "permission_mode": init.get("permission_mode") or ""}]
+        if kind == "step_update":
+            update = event.get("step_update") if isinstance(event.get("step_update"), dict) else {}
+            if valid_native_id(update.get("conversation_id")):
+                self.native_id = update["conversation_id"]
+            text = update.get("text_delta")
+            out = []
+            if isinstance(text, str) and text:
+                self.text += text
+                out.append({"kind": "text", "text": _text(text)})
+            if update.get("step_type") == "tool":
+                info = update.get("tool_info") if isinstance(update.get("tool_info"), dict) else {}
+                tool = str(update.get("tool_name") or info.get("name") or "tool")
+                detail = _text(info.get("parameters") or "")
+                sid = str(update.get("step_index") if update.get("step_index") is not None else "")
+                state = update.get("state")
+                if state in ("ACTIVE", "DONE"):
+                    key = ("tool", sid)
+                    if not sid or key not in self._seen:
+                        if sid:
+                            self._seen.add(key)
+                        out.append({"kind": "tool", "id": sid, "name": tool, "detail": detail})
+                if state == "DONE":
+                    out.append({"kind": "tool_result", "id": sid,
+                                "name": tool, "ok": not bool(info.get("error")),
+                                "text": _text(info.get("output") or info.get("error") or "")})
+            return out
+        if kind == "result":
+            result = event.get("result") if isinstance(event.get("result"), dict) else {}
+            self.finished = True
+            self.usage = _usage_agy(result.get("usage"))
+            text = str(result.get("response") or "")
+            if result.get("status") != "SUCCESS":
+                self.error = _text(result.get("error") or result.get("status") or "") or tr("原生 CLI 未返回结果")
+            elif text:
+                self.text = text
+            return [{"kind": "result", "ok": not self.error, "text": _text(text),
+                     "usage": self.usage, "duration_ms": int(float(result.get("duration_seconds") or 0) * 1000)}]
+        return []
 
     # -- codex --
     def _codex(self, event: dict) -> list[dict]:
@@ -529,6 +608,12 @@ def _usage_codex(usage) -> dict:
             "output": _int(usage.get("output_tokens")), "cost_usd": None}
 
 
+def _usage_agy(usage) -> dict:
+    usage = usage if isinstance(usage, dict) else {}
+    return {"input": _int(usage.get("input_tokens")), "cached": _int(usage.get("cache_read_tokens")),
+            "output": _int(usage.get("output_tokens")) + _int(usage.get("thinking_tokens")), "cost_usd": None}
+
+
 # ---------- native transcripts ----------
 
 def claude_slug(cwd) -> str:
@@ -543,6 +628,8 @@ def transcript(engine: str, cli_home: Path, native_id: str, cwd) -> Path | None:
         return None
     if engine == "claude":
         hits = [Path(cli_home) / "projects" / claude_slug(cwd) / f"{native_id}.jsonl"]
+    elif engine == "agy":
+        hits = [Path(cli_home) / "sessions" / f"{native_id}.jsonl"]
     else:
         hits = list((Path(cli_home) / "sessions").glob(f"**/rollout-*-{native_id}.jsonl"))
     matches = []
@@ -564,6 +651,7 @@ def project_transcripts(engine: str, cli_home: Path, cwd) -> dict[str, Path]:
         return pi_sessions.project_transcripts(cli_home, cwd)
     base = Path(cli_home) / ("projects" if engine == "claude" else "sessions")
     hits = ((base / claude_slug(cwd)).glob("*.jsonl") if engine == "claude"
+            else [base / f"{path.stem}.jsonl" for path in base.glob("*.jsonl")] if engine == "agy"
             else base.glob("**/rollout-*.jsonl"))
     found = {}
     for path in hits:
@@ -578,6 +666,8 @@ def project_transcripts(engine: str, cli_home: Path, cwd) -> dict[str, Path]:
             if isinstance(meta.get("source"), dict):  # subagent sessions are not a TUI
                 continue
             native_id = meta.get("id") or meta.get("session_id")
+        elif engine == "agy":
+            native_id = next((r.get("sessionId") or r.get("id") for r in records if r.get("sessionId") or r.get("id")), "")
         else:
             native_id = next((r.get("sessionId") for r in records if r.get("sessionId")), "")
         if valid_native_id(native_id) and _old_cwd(records) and Path(_old_cwd(records)).resolve() == Path(cwd).resolve():
@@ -586,12 +676,31 @@ def project_transcripts(engine: str, cli_home: Path, cwd) -> dict[str, Path]:
     return found
 
 
+def agy_append_turn(path: Path, native_id: str, cwd, user: str, assistant: str = "") -> None:
+    """Persist the project-owned ownership transcript for an Antigravity turn."""
+    records = []
+    if path.exists():
+        records = _records(read_transcript(path))
+    if not records:
+        records.append({"type": "session_meta", "engine": "agy", "id": native_id, "cwd": str(cwd)})
+    records.append({
+        "type": "user", "sessionId": native_id, "cwd": str(cwd),
+        "message": {"role": "user", "content": [{"type": "text", "text": user}]}})
+    if assistant:
+        records.append({
+            "type": "assistant", "sessionId": native_id, "cwd": str(cwd),
+            "message": {"role": "assistant", "content": [{"type": "text", "text": assistant}]}})
+    write_transcript(path, "".join(json.dumps(record, ensure_ascii=False) + "\n" for record in records))
+
+
 def transcript_target(engine: str, cli_home: Path, native_id: str, cwd) -> Path:
     if engine == "pi":
         stamp = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H-%M-%S-%fZ")
         return Path(cli_home) / "sessions" / f"{stamp}_{native_id}.jsonl"
     if engine == "claude":
         return Path(cli_home) / "projects" / claude_slug(cwd) / f"{native_id}.jsonl"
+    if engine == "agy":
+        return Path(cli_home) / "sessions" / f"{native_id}.jsonl"
     stamp = datetime.now(timezone.utc)
     return (Path(cli_home) / "sessions" / stamp.strftime("%Y/%m/%d") /
             f"rollout-{stamp.strftime('%Y-%m-%dT%H-%M-%S')}-{native_id}.jsonl")
@@ -626,9 +735,14 @@ def validate_transcript(engine: str, text: str, native_id: str | None = None) ->
         if any(r.get("type") in ("user", "assistant") for r in records):
             raise SessionError("invalid_transcript", "Wrong native transcript engine")
     else:
-        if any(r.get("type") == "session_meta" for r in records):
-            raise SessionError("invalid_transcript", "Wrong native transcript engine")
-        ids = [r["sessionId"] for r in records if "sessionId" in r]
+        if engine == "agy":
+            if any(r.get("type") == "session_meta" and r.get("engine") not in (None, "agy") for r in records):
+                raise SessionError("invalid_transcript", "Wrong native transcript engine")
+            ids = [r.get("id") or r.get("sessionId") for r in records if r.get("id") or r.get("sessionId")]
+        else:
+            if any(r.get("type") == "session_meta" for r in records):
+                raise SessionError("invalid_transcript", "Wrong native transcript engine")
+            ids = [r["sessionId"] for r in records if "sessionId" in r]
         if not any(r.get("type") in ("user", "assistant") for r in records):
             raise SessionError("invalid_transcript", "Missing native conversation records")
         for record in records:
@@ -719,9 +833,11 @@ def relocate(engine: str, text: str, native_id: str, cwd) -> str:
     out = []
     for record in records:
         record = _retarget(record, old, new)
-        if engine == "claude":
+        if engine in ("claude", "agy"):
             if isinstance(record.get("sessionId"), str):
                 record["sessionId"] = native_id
+            if isinstance(record.get("id"), str):
+                record["id"] = native_id
         else:
             payload = record.get("payload")
             if record.get("type") == "session_meta" and isinstance(payload, dict):

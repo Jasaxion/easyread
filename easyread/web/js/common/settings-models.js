@@ -18,7 +18,7 @@
   PR.isCli = (k) => k === "claude" || k === "codex" || PR.isAgentCli(k);
   PR.cliName = (k) => (k === "claude" ? "Claude Code" : k === "codex" ? "Codex CLI" : PR.isAgentCli(k) ? PR.agentClis[k].name : k);
   const FALLBACK = { claude: { models: [{ id: "opus", name: "Opus", desc: PR.t("最强") }, { id: "sonnet", name: "Sonnet", desc: PR.t("快、省") }, { id: "haiku", name: "Haiku", desc: PR.t("最快最省") }] },
-    codex: { default: "", models: [] }, pi: { default: "", models: [] } };
+    codex: { default: "", models: [] }, agy: { default: "", models: [] }, pi: { default: "", models: [] } };
   const lists = (s) => (s.models || FALLBACK);
 
   PR.modelDefault = (s, engine) => {
@@ -53,7 +53,7 @@
   let cliListId = 0;
   PR.cliModelSelect = (s, engine, value, attrs) => {
     const options = PR.cliModelOptions(s, engine, value);
-    if (!["codex", "pi"].includes(engine)) return '<select class="input" ' + attrs + '>' + PR.opt(options, value) + '</select>';
+    if (!["codex", "agy", "pi"].includes(engine)) return '<select class="input" ' + attrs + '>' + PR.opt(options, value) + '</select>';
     const id = engine + "-models-" + (++cliListId);
     const sources = {config: "config.toml", model_catalog_json: "model_catalog_json", models_cache: "models_cache.json"};
     const statuses = {missing: PR.t("缺失"), unreadable: PR.t("无法读取"), invalid: PR.t("格式无效"),
@@ -70,8 +70,12 @@
     '</p><code>npm install -g --ignore-scripts @earendil-works/pi-coding-agent@latest</code><p class="hint">' +
     PR.t("登录操作会启动 pi；请在终端输入 /login。登录状态只检查默认提供商，不刷新凭据；版本号不代表已登录。") + '</p></div>';
   PR.piCommandField = s => '<label class="field"><span>' + PR.t("Pi 命令（所有 Pi 模型共用）") + '</span><input class="input" data-k="pi.command" value="' + PR.esc(s.cfg.pi?.command || '') + '" placeholder="pi" autocomplete="off" spellcheck="false"></label>';
+  PR.agyInstallHelp = () => '<div class="cli-install-help"><p class="hint">' + PR.t("安装官方 Antigravity CLI（Linux/macOS）：") +
+    '</p><code>curl -fsSL https://antigravity.google/cli/install.sh | bash</code><p class="hint">' +
+    PR.t("登录会运行 agy login --no-browser，请在浏览器打开链接并粘贴授权码；登录状态运行 agy login --status；版本号不代表已登录。") + '</p></div>';
+  PR.agyCommandField = s => '<label class="field"><span>' + PR.t("Antigravity 命令（所有 Antigravity 模型共用）") + '</span><input class="input" data-k="agy.command" value="' + PR.esc(s.cfg.agy?.command || '') + '" placeholder="agy" autocomplete="off" spellcheck="false"></label>';
   PR.modelDefaultLabel = function (s, f, key) {
-    if (PR.isAgentCli(f.kind) && f.kind !== "pi") return PR.t("跟随默认");
+    if (PR.isAgentCli(f.kind) && !["pi", "agy"].includes(f.kind)) return PR.t("跟随默认");
     const L = lists(s)[f.kind] || {};
     const model = (L.models || []).find((m) => m.id === (f.model || L.default));
     const value = key === "reasoning_effort"

@@ -56,8 +56,8 @@ class Remotes(RemoteServers):
 
     def create(self, body):
         name, description = Store.validate(body)
-        if body.get('engine', 'codex') not in ('codex', 'claude', 'pi'):
-            raise WorkspaceError('Choose Codex, Claude Code or Pi Agent')
+        if body.get('engine', 'codex') not in ('codex', 'claude', 'agy', 'pi'):
+            raise WorkspaceError('Choose Codex, Claude Code, Antigravity CLI or Pi Agent')
         sid = body.get('server_id')
         # The per-server reservation prevents retarget/delete, while the lease
         # protects SSH ownership. Neither blocks requests to existing projects.

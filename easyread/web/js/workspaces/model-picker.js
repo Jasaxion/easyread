@@ -65,7 +65,7 @@
     async function load(fresh = false) {
       const id = ++request, selected = engine.value;
       current = selected; render(); choices.disabled = true; refresh.disabled = true;
-      if (!["codex", "claude", "pi"].includes(selected)) { hint.textContent = PR.t("未安装"); return; }
+      if (!["codex", "claude", "agy", "pi"].includes(selected)) { hint.textContent = PR.t("未安装"); return; }
       hint.textContent = PR.t("正在读取模型列表…");
       try {
         const data = await W.api("/models?" + new URLSearchParams({ engine: selected, ...(fresh ? { refresh: "1" } : {}) }));

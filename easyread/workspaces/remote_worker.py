@@ -259,7 +259,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--workspace', required=True)
     parser.add_argument('--check', action='store_true', help='Print readiness checks; never install or create projects')
-    parser.add_argument('--engine', choices=('codex', 'claude', 'pi'), default='codex')
+    parser.add_argument('--engine', choices=('codex', 'claude', 'agy', 'pi'), default='codex')
     args = parser.parse_args(argv)
     if args.check:
         result = check(args.workspace, args.engine)

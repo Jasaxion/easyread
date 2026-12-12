@@ -9,7 +9,7 @@
 后端（包括 Docker 容器）就是普通操作系统环境，使用 **OpenSSH**；终端使用已有的 **ttyd + PTY + WebSocket**。不需要安装 dinotty、额外的终端 sidecar 或另一个 SSH 库。
 
 1. 在研究空间首页打开 **SSH 服务器**，下载环境配置脚本。脚本默认只打印安装指导，审阅后由你在远端执行；`--check` 只做诊断。你也可以直接登录本机/远端终端安装、登录和解决连接问题。
-2. 远端准备 Python 3.10+、Git、官方支持版本的 Beads（`bd`）、Dolt、`latexmk`、`pdflatex` 和所选 Codex / Claude Code / Pi。项目需要其他 TeX 引擎、宏包或 BibTeX/Biber 时自行安装。可复用 `scripts/install_workspace_deps.py --install` 安装经校验的 bd/Dolt。
+2. 远端准备 Python 3.10+、Git、官方支持版本的 Beads（`bd`）、Dolt、`latexmk`、`pdflatex` 和所选 Codex / Claude Code / Antigravity CLI / Pi。项目需要其他 TeX 引擎、宏包或 BibTeX/Biber 时自行安装。可复用 `scripts/install_workspace_deps.py --install` 安装经校验的 bd/Dolt。
 3. 远端安装与部署机**相同源码**的 EasyRead，推荐独立 venv。工作区协议与源码指纹都需匹配，只有版本号相同不够。Agent 登录、Git 身份和网络配置在远端账号中完成。
 4. 创建专用、可写的绝对目录，例如 `/home/research/easyread-workspaces`。目录及祖先不能是符号链接。项目位于 `<配置目录>/workspace/<项目ID>`，私有状态在 `<配置目录>/.research-workspaces/<项目ID>`；不要由两个 EasyRead 服务同时管理同一远端工作区。
 5. 在 **EasyRead 部署机或容器内**，以运行 EasyRead 的账号配置专用 SSH 密钥、核对远端指纹并准备 `known_hosts`。网页不接收密码或私钥内容；可以指定部署机上的密钥路径或使用该账号的本地 ssh-agent。强制主机密钥检查，不转发 SSH agent。
@@ -86,7 +86,7 @@ curl --fail -H "Authorization: Bearer $EASYREAD_CODE" "$EASYREAD_BASE/api/v1/doc
 codex mcp add easyread --url "$EASYREAD_BASE/mcp" --bearer-token-env-var EASYREAD_CODE
 ```
 
-Claude Code 可使用[标准 HTTP MCP JSON 配置](open-api.md#mcp-连接)，Pi 沿用用户安装的 MCP 扩展或 API Skill。应配置远端账号的原生 CLI HOME，重新打开会话读取；EasyRead 不替换这些原生配置，也不再为远程 Codex/Claude 自动注入只读快照 MCP。未配置时请按界面提醒处理，不会把旧快照伪装成最新文献。
+Claude Code 和 Antigravity CLI 可使用[标准 HTTP MCP JSON 配置](open-api.md#mcp-连接)，Pi 沿用用户安装的 MCP 扩展或 API Skill。应配置远端账号的原生 CLI HOME，重新打开会话读取；EasyRead 不替换这些原生配置，也不再为远程 Codex/Claude 自动注入只读快照 MCP。未配置时请按界面提醒处理，不会把旧快照伪装成最新文献。
 
 服务地址必须能从远端访问。远端的 `localhost` 指远端自己；可使用部署地址、VPN 或用户自行建立的标准 SSH 端口转发。网络访问建议 HTTPS，Host 白名单和访问授权沿用现有规则。旧版本产生的快照文件会保留，分享/备份时自行检查；不会主动删除用户数据。
 

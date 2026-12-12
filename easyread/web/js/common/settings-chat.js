@@ -106,7 +106,9 @@
     const f = s.form, sources = s.sources || [], installed = sources.filter(cli => cli.installed);
     const missing = sources.filter(cli => !cli.installed && cli.install_url);
     const options = installed.map(cli => [cli.id, cli.name]);
-    if (f.kind !== "pi" && !installed.some(cli => cli.id === "pi")) options.push(["pi", "Pi Agent · " + PR.t("未检测到")]);
+    for (const id of ["agy", "pi"]) {
+      if (f.kind !== id && !installed.some(cli => cli.id === id)) options.push([id, PR.cliName(id) + " · " + PR.t("未检测到")]);
+    }
     if (f.kind !== "api" && !installed.some(cli => cli.id === f.kind)) {
       options.push([f.kind, PR.cliName(f.kind) + " · " + PR.t("未检测到")]);
     }
@@ -119,7 +121,7 @@
     const source = '<label class="field"><span>' + PR.t("模型来源") + '</span><select class="input" data-model-source>' +
       PR.opt(options, f.kind) + '</select></label>';
     let modelField = "";
-    if (f.kind === "pi") modelField = '<label class="field"><span>' + PR.t("模型") + '</span>' + PR.cliModelSelect(s, f.kind, f.model, 'id="cmModel"') + '</label>';
+    if (["pi", "agy"].includes(f.kind)) modelField = '<label class="field"><span>' + PR.t("模型") + '</span>' + PR.cliModelSelect(s, f.kind, f.model, 'id="cmModel"') + '</label>';
     else if (PR.isAgentCli(f.kind)) {
       const provider = PR.agentClis[f.kind];
       modelField = provider.defaultOnly ? '<div class="field"><span>' + PR.t("模型") + '</span>' + PR.modelDefaultLabelText(s, f.kind) + '</div>' :
@@ -129,7 +131,8 @@
       modelField = '<label class="field"><span>' + PR.t("模型") + '</span>' + PR.cliModelSelect(s, f.kind, f.model, 'id="cmModel"') + '</label>';
     }
     const fields = '<div class="model-fields">' + source + modelField + '</div>' +
-      (isApi(f.kind) ? PR.apiForm.html(s, f, {keyProp: "key", vision: false}) : "") + PR.modelReasoningFields(s, f) + (f.kind === "pi" ? PR.piCommandField(s) + PR.piInstallHelp() : "");
+      (isApi(f.kind) ? PR.apiForm.html(s, f, {keyProp: "key", vision: false}) : "") + PR.modelReasoningFields(s, f) +
+      (f.kind === "pi" ? PR.piCommandField(s) + PR.piInstallHelp() : f.kind === "agy" ? PR.agyCommandField(s) + PR.agyInstallHelp() : "");
     return '<section class="model-editor"><div class="model-heading"><h3>' + (s.editing === "new" ? PR.t("添加模型") : PR.t("编辑模型")) +
       '</h3><button class="linkish" data-rescan>' + PR.t("重新检测") + '</button></div>' +
       (status ? '<p class="hint" role="status">' + status + '</p>' : "") + fields + guides +
