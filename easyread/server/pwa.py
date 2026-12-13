@@ -43,7 +43,7 @@ def library_id(lib):
 def worker():
     web = config.WEB
     assets = set()
-    for name in ("library.html", "reader.html"):
+    for name in ("library.html", "reader.html", "tabs.html", "qireader.html"):
         assets.update(re.findall(r'(?:src|href)="(/web/[^"?#]+)"', (web / name).read_text(encoding="utf-8")))
     for folder in ("vendor", "stickers", "i18n", "pwa"):
         assets.update("/web/" + p.relative_to(web).as_posix() for p in (web / folder).rglob("*")
@@ -55,7 +55,7 @@ def worker():
     for url in files:
         digest.update(url.encode())
         digest.update((web / url[5:]).read_bytes())
-    for name in ("reader.html", "library.html", "sw.js"):
+    for name in ("reader.html", "library.html", "tabs.html", "qireader.html", "sw.js"):
         digest.update((web / name).read_bytes())
     script = (web / "sw.js").read_text(encoding="utf-8")
     return script.replace("/*PWA_CONFIG*/", "const BUILD = " + json.dumps(digest.hexdigest()[:16]) + ";\nconst ASSETS = " + json.dumps(files) + ";")

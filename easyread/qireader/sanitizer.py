@@ -297,6 +297,7 @@ def sanitize_rss_html(raw_html: str, base_url: str = "") -> str:
             tag["rel"] = "noopener noreferrer"
         elif tag.name == "img":
             tag["loading"] = "lazy"
+            tag["decoding"] = "async"
             tag["referrerpolicy"] = "no-referrer"
         elif tag.name in ("audio", "video"):
             tag["controls"] = ""

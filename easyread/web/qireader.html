@@ -5,9 +5,18 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title data-i18n-title>QiReader 订阅｜EasyRead</title>
 <link rel="icon" href="/web/favicon.svg">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="apple-touch-icon" sizes="180x180" href="/web/pwa/icon-180.png">
+<meta name="theme-color" content="#2d6173">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="EasyRead">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<script src="/web/js/common/desktop-bridge.js"></script>
+<script src="/web/js/common/pwa-window.js"></script>
+<link rel="stylesheet" href="/web/css/pwa.css">
 <link rel="stylesheet" href="/web/css/base.css">
 <link rel="stylesheet" href="/web/css/qireader.css">
-<script src="/web/js/common/desktop-bridge.js"></script>
 <script>try{var p=JSON.parse((localStorage.getItem("easyread-prefs")||localStorage.getItem("coread-prefs"))||"{}");var d=p.theme==="dark"||(p.theme!=="light"&&matchMedia("(prefers-color-scheme: dark)").matches);document.documentElement.dataset.theme=d?"dark":"light"}catch(e){}</script>
 </head>
 <body class="qr-page">

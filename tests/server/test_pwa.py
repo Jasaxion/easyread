@@ -29,7 +29,7 @@ class PwaHTTPTests(unittest.TestCase):
                 self.assertEqual(manifest['id'], '/')
                 self.assertEqual(manifest['orientation'], 'any')
                 self.assertFalse(manifest['prefer_related_applications'])
-        for name in ('reader', 'library', 'access', 'research', 'tabs'):
+        for name in ('reader', 'library', 'access', 'research', 'tabs', 'qireader'):
             html = (config.WEB / f'{name}.html').read_text()
             self.assertIn('rel="manifest" href="/manifest.webmanifest"', html)
             self.assertIn('viewport-fit=cover', html)
@@ -47,6 +47,8 @@ class PwaHTTPTests(unittest.TestCase):
         self.assertIn('/web/js/reader/selection-touch.js', assets)
         self.assertIn('/web/js/common/pwa-window.js', assets)
         self.assertIn('/web/css/reader-touch.css', assets)
+        self.assertIn('/web/js/qireader/app.js', assets)
+        self.assertIn('/web/css/qireader.css', assets)
         for url in assets:
             self.assertTrue(url.startswith('/web/'))
             self.assertTrue((config.WEB / url[5:]).is_file(), url)

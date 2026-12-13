@@ -10,6 +10,7 @@ import os
 from pathlib import Path
 import re
 import threading
+import time
 import urllib.error
 import urllib.request
 from urllib.parse import quote, urlencode, urlsplit
@@ -36,6 +37,8 @@ _API_VER_RE = re.compile(r"""["']x-api-version["']\s*:\s*["'](\d+\.\d+\.\d+)["']
 _INDEX_ASSET_RE = re.compile(r"""["'](/assets/index-[^"']+\.js)["']""")
 _UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 MAX_CONTENT_CACHE = 300
+META_CACHE_TTL = 120.0
+COUNTS_CACHE_TTL = 15.0
 
 
 class QiReaderError(Exception):
@@ -160,8 +163,11 @@ class QiReaderClient:
         self.host = DEFAULT_HOST
         self.api_version = DEFAULT_API_VERSION
         self.user: dict | None = None
+        self.default_stream_id: str = ""
         self.jar = _requests.cookies.RequestsCookieJar() if _requests is not None else http.cookiejar.CookieJar()
         self._content_cache: OrderedDict[tuple[str, str], str] = OrderedDict()
+        self._meta_cache: tuple[float, object, object] | None = None
+        self._counts_cache: tuple[float, dict[str, int]] | None = None
         self._http = self._make_session(trust_env=True)
         self._http_direct = self._make_session(trust_env=False)
         self._load_session()
@@ -204,6 +210,8 @@ class QiReaderClient:
                 if re.fullmatch(r"\d+\.\d+\.\d+", ver):
                     self.api_version = ver
                 self.user = _normalize_user(data.get("user"))
+                saved_stream = str(data.get("default_stream_id") or "").strip()
+                self.default_stream_id = saved_stream if STREAM_ID_RE.match(saved_stream) else ""
                 self.jar.clear()
                 for raw_c in data.get("cookies") or []:
                     if isinstance(raw_c, dict) and raw_c.get("name"):
@@ -221,6 +229,7 @@ class QiReaderClient:
                 "host": self.host,
                 "api_version": self.api_version,
                 "user": self.user,
+                "default_stream_id": self.default_stream_id,
                 "cookies": [_cookie_to_dict(c) for c in self.jar],
             }
             tmp = self.session_path.with_name(self.session_path.name + ".tmp")
@@ -231,11 +240,21 @@ class QiReaderClient:
                 pass
             os.replace(tmp, self.session_path)
 
+    def _invalidate_caches(self, *, meta: bool = True, counts: bool = True):
+        with self._lock:
+            if meta:
+                self._meta_cache = None
+            if counts:
+                self._counts_cache = None
+
     def _clear_session(self):
         with self._lock:
             self.jar.clear()
             self.user = None
+            self.default_stream_id = ""
             self._content_cache.clear()
+            self._meta_cache = None
+            self._counts_cache = None
             try:
                 if self.session_path.exists():
                     self.session_path.unlink()
@@ -411,7 +430,10 @@ class QiReaderClient:
             self.host = target_host
             self.jar.clear()
             self.user = None
+            self.default_stream_id = ""
             self._content_cache.clear()
+            self._meta_cache = None
+            self._counts_cache = None
             try:
                 resp = self._request_json("POST", "/api/session", {"email": email, "password": password})
             except QiReaderError as err:
@@ -437,7 +459,10 @@ class QiReaderClient:
             self.host = target_host
             self.jar.clear()
             self.user = None
+            self.default_stream_id = ""
             self._content_cache.clear()
+            self._meta_cache = None
+            self._counts_cache = None
             resp = self._request_json("POST", "/api/session/code", {"code": code})
             user = _normalize_user(resp)
             if not user:
@@ -473,7 +498,10 @@ class QiReaderClient:
             self.host = target_host
             self.jar.clear()
             self.user = None
+            self.default_stream_id = ""
             self._content_cache.clear()
+            self._meta_cache = None
+            self._counts_cache = None
             for name, value in pairs:
                 self.jar.set_cookie(_dict_to_cookie({
                     "name": name,
@@ -509,28 +537,44 @@ class QiReaderClient:
 
     # ---------- Feeds & Streams ----------
 
-    def bootstrap(self) -> dict:
+    def bootstrap(self, *, refresh: bool = False) -> dict:
+        now = time.monotonic()
         with self._lock:
             if not self._has_cookies():
                 return {"connected": False, "host": self.host, "user": None}
             need_user = self.user is None
+            meta_hit = self._meta_cache if (not refresh and self._meta_cache and (now - self._meta_cache[0]) < META_CACHE_TTL) else None
+            counts_hit = self._counts_cache if (not refresh and self._counts_cache and (now - self._counts_cache[0]) < COUNTS_CACHE_TTL) else None
 
-        try:
-            with ThreadPoolExecutor(max_workers=4) as pool:
-                f_user = pool.submit(self._request_json, "GET", "/api/session/user") if need_user else None
-                f_subs = pool.submit(self._request_json, "GET", "/api/subscriptions")
-                f_tags = pool.submit(self._request_json, "GET", "/api/tags")
-                f_counts = pool.submit(self._request_json, "GET", "/api/markers/unread/counts")
-                user_resp = f_user.result() if f_user is not None else None
-                subs_resp = f_subs.result()
-                tags_resp = f_tags.result()
-                counts_resp = f_counts.result()
-        except QiReaderError as err:
-            if err.auth_required:
-                self._clear_session()
-                return {"connected": False, "host": self.host, "user": None}
-            raise
+        need_meta = meta_hit is None
+        need_counts = counts_hit is None
+        user_resp = None
+        subs_resp = meta_hit[1] if meta_hit is not None else None
+        tags_resp = meta_hit[2] if meta_hit is not None else None
+        unread_map = dict(counts_hit[1]) if counts_hit is not None else None
 
+        if need_user or need_meta or need_counts:
+            try:
+                with ThreadPoolExecutor(max_workers=4) as pool:
+                    f_user = pool.submit(self._request_json, "GET", "/api/session/user") if need_user else None
+                    f_subs = pool.submit(self._request_json, "GET", "/api/subscriptions") if need_meta else None
+                    f_tags = pool.submit(self._request_json, "GET", "/api/tags") if need_meta else None
+                    f_counts = pool.submit(self._request_json, "GET", "/api/markers/unread/counts") if need_counts else None
+                    if f_user is not None:
+                        user_resp = f_user.result()
+                    if f_subs is not None:
+                        subs_resp = f_subs.result()
+                    if f_tags is not None:
+                        tags_resp = f_tags.result()
+                    if f_counts is not None:
+                        unread_map = _parse_unread_counts(f_counts.result())
+            except QiReaderError as err:
+                if err.auth_required:
+                    self._clear_session()
+                    return {"connected": False, "host": self.host, "user": None}
+                raise
+
+        fetched_at = time.monotonic()
         with self._lock:
             if need_user:
                 user = _normalize_user(user_resp)
@@ -538,10 +582,13 @@ class QiReaderClient:
                     self._clear_session()
                     return {"connected": False, "host": self.host, "user": None}
                 self.user = user
-                self._save_session()
+            if need_meta:
+                self._meta_cache = (fetched_at, subs_resp, tags_resp)
+            if need_counts and unread_map is not None:
+                self._counts_cache = (fetched_at, dict(unread_map))
             cur_user = self.user
 
-        unread_map = _parse_unread_counts(counts_resp)
+        unread_map = unread_map or {}
         raw_categories = subs_resp.get("categories") if isinstance(subs_resp, dict) else []
         raw_subs = subs_resp.get("subscriptions") if isinstance(subs_resp, dict) else []
         raw_links = subs_resp.get("subscriptionCategories") if isinstance(subs_resp, dict) else []
@@ -628,24 +675,37 @@ class QiReaderClient:
             elif tid and not label.startswith("!"):
                 user_tags.append({"id": tid, "label": label, "streamId": f"tag-{tid}"})
 
+        all_stream_id = f"category-{all_category_id}" if all_category_id else ""
+        rl_stream_id = f"tag-{readlater_tag_id}" if readlater_tag_id else ""
+        subs_list = list(sub_by_id.values())
+        resolved_default = all_stream_id or (subs_list[0]["streamId"] if subs_list else "") or rl_stream_id
+        with self._lock:
+            prev_default = self.default_stream_id
+            if resolved_default:
+                self.default_stream_id = resolved_default
+            if need_user or (resolved_default and resolved_default != prev_default and self.session_path.is_file()):
+                self._save_session()
+
         return {
             "connected": True,
             "host": self.host,
             "user": cur_user,
             "allCategoryId": all_category_id,
-            "allStreamId": f"category-{all_category_id}" if all_category_id else "",
+            "allStreamId": all_stream_id,
             "readLaterTagId": readlater_tag_id,
-            "readLaterStreamId": f"tag-{readlater_tag_id}" if readlater_tag_id else "",
+            "readLaterStreamId": rl_stream_id,
             "totalUnread": total_unread,
             "folders": folders,
             "uncategorized": uncategorized,
-            "subscriptions": list(sub_by_id.values()),
+            "subscriptions": subs_list,
             "tags": user_tags,
         }
 
     def unread_counts(self) -> dict:
         counts_resp = self._request_json("GET", "/api/markers/unread/counts")
         unread_map = _parse_unread_counts(counts_resp)
+        with self._lock:
+            self._counts_cache = (time.monotonic(), dict(unread_map))
         return {"unreadCounts": unread_map, "totalUnread": sum(unread_map.values())}
 
     def stream(
@@ -872,6 +932,7 @@ class QiReaderClient:
         else:
             raise ValueError(tr("不支持的已读标记类型"))
         self._request_json("PUT", "/api/markers/reads", body)
+        self._invalidate_caches(meta=False, counts=True)
         return {"ok": True}
 
     def mark_unread(self, entry_id: str) -> dict:
@@ -879,6 +940,7 @@ class QiReaderClient:
         if not eid:
             raise ValueError(tr("缺少文章编号"))
         self._request_json("PUT", "/api/markers/unread", {"entryId": eid})
+        self._invalidate_caches(meta=False, counts=True)
         return {"ok": True}
 
     def set_tag(self, entry_id: str, tag_id: str, active: bool, *, entry_type: str = "feed") -> dict:

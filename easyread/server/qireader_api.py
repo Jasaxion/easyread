@@ -1,6 +1,7 @@
 """HTTP routes for QiReader transient RSS reading and optional library archiving."""
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 import json
 import threading
 from urllib.parse import quote, urldefrag
@@ -143,8 +144,30 @@ def get(handler, path: str, query: dict) -> bool:
             handler._json(200, {**client.status(verify=verify), "token": handler.app.token})
             return True
         if path == "/api/qireader/bootstrap":
-            boot = client.bootstrap()
-            if boot.get("connected") and (query.get("includeStream") or ["0"])[0] in ("1", "true", "True"):
+            refresh = (query.get("refresh") or ["0"])[0] in ("1", "true", "True")
+            include_stream = (query.get("includeStream") or ["0"])[0] in ("1", "true", "True")
+            unread_only = (query.get("unreadOnly") or ["1"])[0] in ("1", "true", "True")
+            order = int((query.get("order") or ["0"])[0] or 0)
+            count = int((query.get("count") or ["30"])[0] or 30)
+
+            hint_stream = "" if (refresh or not include_stream) else client.default_stream_id
+            prefetched_stream = None
+            if include_stream and hint_stream and client._has_cookies():
+                def _fetch_hint():
+                    try:
+                        return client.stream(hint_stream, unread_only=unread_only, order=order, count=count)
+                    except (QiReaderError, ValueError):
+                        return None
+
+                with ThreadPoolExecutor(max_workers=2) as pool:
+                    f_boot = pool.submit(client.bootstrap, refresh=refresh)
+                    f_stream = pool.submit(_fetch_hint)
+                    boot = f_boot.result()
+                    prefetched_stream = f_stream.result()
+            else:
+                boot = client.bootstrap(refresh=refresh)
+
+            if boot.get("connected") and include_stream:
                 default_stream = (
                     boot.get("allStreamId")
                     or (boot["subscriptions"][0]["streamId"] if boot.get("subscriptions") else "")
@@ -152,16 +175,16 @@ def get(handler, path: str, query: dict) -> bool:
                     or ""
                 )
                 if default_stream:
-                    unread_only = (query.get("unreadOnly") or ["1"])[0] in ("1", "true", "True")
-                    order = int((query.get("order") or ["0"])[0] or 0)
-                    count = int((query.get("count") or ["30"])[0] or 30)
-                    try:
-                        initial = client.stream(default_stream, unread_only=unread_only, order=order, count=count)
+                    initial = prefetched_stream if (prefetched_stream and default_stream == hint_stream) else None
+                    if initial is None:
+                        try:
+                            initial = client.stream(default_stream, unread_only=unread_only, order=order, count=count)
+                        except (QiReaderError, ValueError):
+                            initial = None
+                    if initial is not None:
                         for entry in initial.get("entries") or []:
                             entry["savedPaperId"] = saved_paper_id(handler.app.lib, entry.get("url", ""), entry.get("id", ""))
                         boot["initialStream"] = initial
-                    except (QiReaderError, ValueError):
-                        pass
             handler._json(200, {**boot, "token": handler.app.token})
             return True
         if path == "/api/qireader/counts":

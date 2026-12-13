@@ -91,6 +91,7 @@ class QiReaderSanitizerTest(unittest.TestCase):
         self.assertIn('src="https://blog.example.com/img/cover.jpg"', cleaned)
         self.assertIn('referrerpolicy="no-referrer"', cleaned)
         self.assertIn('loading="lazy"', cleaned)
+        self.assertIn('decoding="async"', cleaned)
 
     def test_build_library_html_includes_metadata_and_easyread_variables(self):
         doc = build_library_html(
@@ -315,6 +316,59 @@ class QiReaderClientTest(unittest.TestCase):
             batch2 = client.entry_contents_batch("category-c1", [{"id": "e1"}, {"id": "e2"}])
             self.assertEqual(len(calls), 1)
             self.assertEqual(batch2, batch1)
+
+    def test_bootstrap_caches_topology_invalidates_counts_on_mark_read_and_supports_refresh(self):
+        client = QiReaderClient(self.session_path)
+        _set_dummy_cookie(client)
+        unread_val = [5]
+        calls = []
+
+        def fake_fetch(url, *, method="GET", headers=None, data=None, timeout=20):
+            calls.append((method, url))
+            if url.endswith("/api/session/user"):
+                return 200, json.dumps({"result": {"id": "u1", "email": "u@example.com", "displayName": "U"}}).encode(), "application/json"
+            if url.endswith("/api/subscriptions"):
+                return 200, json.dumps({"result": {
+                    "categories": [{"id": "c_all", "label": "!all"}],
+                    "subscriptions": [{"id": "s1", "feedId": "f1", "title": "Blog"}],
+                    "subscriptionCategories": [],
+                }}).encode(), "application/json"
+            if url.endswith("/api/tags"):
+                return 200, json.dumps({"result": {"tags": []}}).encode(), "application/json"
+            if url.endswith("/api/markers/unread/counts"):
+                return 200, json.dumps({"result": {"unreadCounts": [{"subscriptionId": "s1", "count": unread_val[0]}]}}).encode(), "application/json"
+            if url.endswith("/api/markers/reads") and method == "PUT":
+                unread_val[0] = 4
+                return 200, b"{}", "application/json"
+            raise AssertionError(f"Unexpected call: {method} {url}")
+
+        with mock.patch.object(client, "_fetch_raw", side_effect=fake_fetch):
+            b1 = client.bootstrap()
+            self.assertEqual(b1["totalUnread"], 5)
+            self.assertEqual(client.default_stream_id, "category-c_all")
+            self.assertEqual(len(calls), 4)
+
+            # Warm second bootstrap makes 0 network calls within TTL.
+            b2 = client.bootstrap()
+            self.assertEqual(b2["totalUnread"], 5)
+            self.assertEqual(len(calls), 4)
+
+            # Marking read invalidates ONLY unread counts (reuses cached /subscriptions + /tags).
+            client.mark_read("entries", entry_ids=["e1"])
+            calls.clear()
+            b3 = client.bootstrap()
+            self.assertEqual(b3["totalUnread"], 4)
+            self.assertEqual([u.split("/")[-1] for _, u in calls], ["counts"])
+
+            # refresh=True forces fresh fetch of subscriptions, tags, and counts.
+            calls.clear()
+            b4 = client.bootstrap(refresh=True)
+            self.assertEqual(b4["totalUnread"], 4)
+            self.assertEqual(len(calls), 3)
+
+        # Persisted session restores default_stream_id cleanly for parallel bootstrap+stream.
+        reloaded = QiReaderClient(self.session_path)
+        self.assertEqual(reloaded.default_stream_id, "category-c_all")
 
     def test_extract_full_text_blocks_private_urls(self):
         client = QiReaderClient(self.session_path)

@@ -294,13 +294,19 @@ test("qireader/app.js handles login mode switch, feed rendering, entry auto-read
   assert.ok(apiCalls.some((c) => c.url === "/api/qireader/entries"));
 
   // 2. Selecting an unread entry resolves feed via origin.feedId, uses prefetched HTML immediately (0 extra /entry call),
-  //    AND decrements BOTH the subscription AND parent folder unreadCount (canonicalized references!).
+  //    AND decrements BOTH the subscription AND parent folder unreadCount via surgical O(1) DOM patching
+  //    without tearing down #qrFeedsTree or #qrEntryList DOM nodes!
+  const treeNodeBefore = byId.get("qrFeedsTree").children[0];
+  const cardNodeBefore = byId.get("qrEntryList").children[0];
   await ctrl.openEntry("e1");
+  assert.equal(byId.get("qrFeedsTree").children[0], treeNodeBefore, "openEntry should patch badges in-place");
+  assert.equal(byId.get("qrEntryList").children[0], cardNodeBefore, "openEntry should patch entry card in-place");
   assert.equal(ctrl.state.entries[0].unread, false);
   assert.equal(byId.get("qrArticleFeed").textContent, "DeepMind Blog");
   assert.equal(ctrl.state.subsById.get("s1").unreadCount, 0);
   assert.equal(ctrl.state.bootstrap.folders[0].unreadCount, 0);
   assert.equal(ctrl.state.bootstrap.folders[0].subscriptions[0].unreadCount, 0);
+  assert.equal(byId.get("qrAllCount").hidden, true);
   assert.equal(byId.get("qrArticleBody").innerHTML, "<p>Prefetched RSS body content</p>");
   assert.ok(!apiCalls.some((c) => c.url.startsWith("/api/qireader/entry?")));
   assert.ok(apiCalls.some((c) => c.url === "/api/qireader/mark-read"));
@@ -333,6 +339,26 @@ test("qireader/app.js handles login mode switch, feed rendering, entry auto-read
   assert.equal(byId.get("qrOpenSavedLink").hidden, false);
   assert.equal(byId.get("qrOpenSavedLink").href, "/read/deadbeef1234");
   assert.ok(toasts.some((t) => t.msg.includes("已保存到文献库")));
+
+  // 6. Snapshot stored in localStorage allows a second controller to hydrate workspace synchronously
+  //    before the network bootstrap finishes (Instant First-Paint SWR).
+  assert.ok(lsStore.get("easyread-qireader-snap")?.connected === true);
+  const ctrl2 = sandbox.window.PR.createQiReaderController();
+  let resolveSlowBoot;
+  const origApi = PR.api;
+  PR.api = (url, opts) => {
+    if (url.startsWith("/api/qireader/bootstrap")) {
+      return new Promise((resolve) => { resolveSlowBoot = () => resolve(origApi(url, opts)); });
+    }
+    return origApi(url, opts);
+  };
+  const initPromise = ctrl2.init();
+  assert.equal(ctrl2.state.connected, true);
+  assert.equal(ctrl2.state.entries.length, 1);
+  assert.equal(byId.get("qrWorkspaceView").hidden, false);
+  resolveSlowBoot();
+  await initPromise;
+  PR.api = origApi;
 });
 
 test("common/features.js registers qireader_mcp with default OFF (false)", () => {
