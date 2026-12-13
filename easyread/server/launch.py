@@ -23,6 +23,8 @@ from ..library.store import now_iso, read_json, write_json_atomic
 
 
 class _Server(ThreadingHTTPServer):
+    # 页面并发加载脚本和样式时至少留 64 个连接位置，保留 Python 已有的更大默认值。
+    request_queue_size = max(64, ThreadingHTTPServer.request_queue_size)
     # Windows 上 SO_REUSEADDR 会让两个进程同时占住 8765，浏览器随机连到其中一个（比如旧版本）
     allow_reuse_address = os.name != "nt"
 
@@ -67,6 +69,7 @@ def serve(port: int | None = None, open_browser: bool = False, path: str = "/", 
     app.public_api.base_url = app.public_api.base_url or url
     app.shutdown = httpd.shutdown
     app.location.marker.start()
+    app.folder_watch.start()
     app.presence = Presence(lambda: activity.model_work(app) or reader_files.busy() or app.location.active > 0, httpd.shutdown, exit_on_close)
     if not config.temp_library():
         write_json_atomic(config.SERVER_INFO, {"url": url, "pid": os.getpid(), "started": now_iso()})
@@ -95,6 +98,7 @@ def serve(port: int | None = None, open_browser: bool = False, path: str = "/", 
         workspaces_api.close(app)
         app.public_api.close()
         app.terminals.close()
+        app.folder_watch.close()
         app.location.marker.close()
         httpd.server_close()
         if not config.temp_library() and (read_json(config.SERVER_INFO, {}) or {}).get("pid") == os.getpid():

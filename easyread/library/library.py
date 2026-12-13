@@ -81,8 +81,10 @@ class Library:
             "year": meta.get("year") or _year(meta.get("date", "")), "date": meta.get("date", ""),
             "venue": meta.get("venue", ""), "arxiv": meta.get("arxiv", ""), "url": _link(meta), "doi": meta.get("doi", ""),
             "pages": meta.get("page_count", 0), "done_pages": len(tr.get("done_pages", [])), "en_pages": len(tr.get("en_pages", [])),
+            "pending_boundaries": len(tr.get("boundary_pending", [])),
             "todo": _todo(meta.get("page_count", 0), tr),
             "abstract": abstract,
+            "ai_indexed": item.get("ai_indexed", True), "category_review": item.get("category_review") or {},
             "meta_override": item.get("meta_override") or {},
             "tags": item.get("tags", []), "status": item.get("status", "unread"), "starred": bool(item.get("starred")),
             "archived": bool(item.get("archived")),
@@ -96,7 +98,7 @@ class Library:
             "open_questions": len([n for n in notes if n.get("kind") == "question" and n["id"] not in replied]),
             "discussions": len(disc.get("entries", [])),
             "has_paper_note": bool((reader.get("paper_note") or {}).get("body")),
-            "job": {k: job.get(k) for k in ("type", "phase", "translate", "allow_auto_translate", "public_import", "state", "message", "done", "total", "updated", "error", "failed", "scope", "read", "model", "target", "pages", "cap_check", "page_cap", "usage", "usage_total")} if job else None,
+            "job": {k: job.get(k) for k in ("type", "phase", "translate", "allow_auto_translate", "public_import", "state", "message", "done", "total", "updated", "error", "failed", "boundary_failed", "scope", "read", "model", "target", "pages", "cap_check", "page_cap", "usage", "usage_total")} if job else None,
             "thumb": f"/p/{ws.id}/{thumb}" if (ws.root / thumb).exists() else "",
         }, cacheable
 
@@ -161,30 +163,34 @@ class Library:
                     linked: Path | None = None, keep_filename: bool = False) -> tuple[Workspace, bool]:
         pid = digest[:12]
         ws = Workspace(self.root / pid)
-        if (ws.root / "paper.json").exists():
+        if ws.paper_path.exists():
             return ws, False
-        ws.root.mkdir(parents=True, exist_ok=True)
-        if linked is None:
-            (ws.root / "source.pdf").write_bytes(data)
-        base_meta = {"title_zh": "", "title_en": "", "authors": "", "source": filename, "source_sha256": digest, "pdf": "source.pdf"}
-        base_meta.update(meta or {})
-        base_meta.update(source_sha256=digest, pdf="source.pdf")
-        base_meta.pop("source_pdf_path", None)
-        if linked is not None:
-            base_meta["source_pdf_path"] = str(linked)
-        if not base_meta.get("title_en"):
-            base_meta["title_en"] = _pdf_title(linked or ws.root / "source.pdf") or Path(filename).stem
-        write_json_atomic(ws.paper_path, {
-            "schema": SCHEMA, "meta": base_meta,
-            "translation": {"scope": "未开始", "done_pages": [], "note": ""},  # i18n-ok 存进 paper.json
-            "glossary": [], "references": [], "blocks": [],
-        })
-        write_json_atomic(ws.discussion_path, empty_discussion())
-        write_json_atomic(ws.reader_path, empty_reader())
-        item = {"added": now_iso(), "tags": [], "status": "unread", "starred": False}
-        if keep_filename:
-            item["meta_override"] = {"display_title": Path(filename).name}
-        write_json_atomic(ws.item_path, item)
+        with dir_lock(self.root, name=f".import-{pid}.lock"):
+            if ws.paper_path.exists():
+                return ws, False
+            ws.root.mkdir(parents=True, exist_ok=True)
+            if linked is None:
+                (ws.root / "source.pdf").write_bytes(data)
+            base_meta = {"title_zh": "", "title_en": "", "authors": "", "source": filename, "source_sha256": digest, "pdf": "source.pdf"}
+            base_meta.update(meta or {})
+            base_meta.update(source_sha256=digest, pdf="source.pdf")
+            base_meta.pop("source_pdf_path", None)
+            if linked is not None:
+                base_meta["source_pdf_path"] = str(linked)
+            if not base_meta.get("title_en"):
+                base_meta["title_en"] = _pdf_title(linked or ws.root / "source.pdf") or Path(filename).stem
+            write_json_atomic(ws.discussion_path, empty_discussion())
+            write_json_atomic(ws.reader_path, empty_reader())
+            item = {"added": now_iso(), "tags": [], "status": "unread", "starred": False}
+            if keep_filename:
+                item["meta_override"] = {"display_title": Path(filename).name}
+            write_json_atomic(ws.item_path, item)
+            # The workspace becomes visible only after its original and user data exist.
+            write_json_atomic(ws.paper_path, {
+                "schema": SCHEMA, "meta": base_meta,
+                "translation": {"scope": "未开始", "done_pages": [], "note": ""},  # i18n-ok 存进 paper.json
+                "glossary": [], "references": [], "blocks": [],
+            })
         return ws, True
 
     def import_reference(self, ref: str, kind: str = "auto", *, progress=None, cancel=None) -> tuple[Workspace, bool]:
@@ -200,7 +206,7 @@ class Library:
 
         checkpoint("resolve", tr("正在识别链接或论文编号"))
         ref = (ref or "").strip().strip("<>")
-        if kind not in ("auto", "web", "pdf"):
+        if kind not in ("auto", "web", "pdf", "interactive"):
             raise ValueError("Unknown import type")
         raw_url = urldefrag(ref)[0]
         canonical = snapshot.canonical_url(raw_url)
@@ -209,7 +215,7 @@ class Library:
             existing = self.ws(digest[:12])
             if existing and existing.load("paper").get("meta", {}).get("source_type") == "web":
                 return existing, False
-        if kind != "web":
+        if kind not in ("web", "interactive"):
             try:
                 checkpoint("fetch", tr("正在查找并下载论文"))
                 data, name, meta = self.fetch(ref)
@@ -224,7 +230,12 @@ class Library:
         if ws:
             return ws, False
         checkpoint("fetch", tr("正在抓取网页正文"))
-        html, meta, blocks = snapshot.fetch(raw_url, progress=progress, cancel=cancel) if progress or cancel is not None else snapshot.fetch(raw_url)
+        fetch_kw = {}
+        if kind == "interactive":
+            fetch_kw["interactive"] = True
+        if progress is not None or cancel is not None:
+            fetch_kw.update(progress=progress, cancel=cancel)
+        html, meta, blocks = snapshot.fetch(raw_url, **fetch_kw)
         checkpoint("save", tr("正在保存文献"))
         return self._create_web_snapshot(digest, html, meta, blocks)
 

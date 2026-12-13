@@ -473,24 +473,13 @@ body.autohide-tabs #panes {
 
 /* Panes */
 #panes { position: relative; flex: 1; min-height: 0; }
-.paper-pane {
-  color-scheme: light dark;
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  border: 0;
-  background: var(--bg);
-}
-.paper-pane.inactive {
-  visibility: hidden;
-  pointer-events: none;
-}
-.paper-pane.frozen {
-  visibility: hidden;
-  pointer-events: none;
-}
-
+.interactive-toolbar { display: flex; flex: 0 0 auto; flex-wrap: wrap; align-items: center; gap: 8px; min-height: 42px; padding: 4px 16px; background: var(--surface); border-bottom: 1px solid var(--rule); }
+.interactive-toolbar[hidden], .interactive-toolbar button[hidden] { display: none; }
+#interactiveStatus { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-2); font-size: 12px; }
+.interactive-toolbar .btn { white-space: nowrap; }
+.paper-pane { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; background: var(--bg); color-scheme: light dark; }
+/* Keep inactive readers laid out so their scroll anchors remain valid. */
+.paper-pane.inactive, .paper-pane.live-covered, .paper-pane.frozen { visibility: hidden; pointer-events: none; }
 button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 
 #message {

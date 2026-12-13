@@ -46,7 +46,8 @@ def parse_pages(spec) -> list[int]:
     return out
 
 
-def merge_blocks(ws: Workspace, data: dict, done=None, replace_pages=None, en_only: bool = False, drop_ids=None) -> dict:
+def merge_blocks(ws: Workspace, data: dict, done=None, replace_pages=None, en_only: bool = False, drop_ids=None,
+                 check_boundaries=False) -> dict:
     """并入一批块。同 id 整块替换；新块按 _after 或页码顺序插入。
     replace_pages：先删掉这些页上已有的块（重新翻译某几页时用）。
     en_only：这批是“只读原文”整理出来的、只有英文的块，done 的页记进 translation.en_pages；否则从 en_pages 里去掉。
@@ -105,6 +106,15 @@ def merge_blocks(ws: Workspace, data: dict, done=None, replace_pages=None, en_on
             pages = set(parse_pages(done))
             _record_page_saves(tr, pages)
             tr["done_pages"] = sorted(set(tr.get("done_pages", [])) | pages)
+            if check_boundaries:
+                saved = set(tr["done_pages"])
+                pending = set(tr.get("boundary_pending", []))
+                edges = {n for p in pages for n in (p, p + 1) if n in saved and n - 1 in saved}
+                starts = set(tr.get("boundary_starts", [])) - edges
+                starts.update(n for n in edges if n not in pages or n - 1 not in pages)
+                pending.update(edges)
+                tr["boundary_pending"] = sorted(pending)
+                tr["boundary_starts"] = sorted(starts)
             en = set(tr.get("en_pages", []))
             tr["en_pages"] = sorted(en | pages if en_only else en - pages)
             _scope(paper)
@@ -262,3 +272,14 @@ def _refresh_annotations(ws: Workspace, block_ids: set[str]) -> None:
         refresh_after_translation(ws, block_ids)
     except Exception:  # Annotation repair must not interrupt a successful translation.
         log.exception("AI annotation source refresh failed %s", ws.id)
+
+
+def translation_state(paper, job):
+    if job.get("state") in ("queued", "running", "confirm"):
+        return "active" if job.get("type") == "translate" else "busy"
+    pages = (paper.get("meta") or {}).get("pages") or []
+    progress = paper.get("translation") or {}
+    translated = set(progress.get("done_pages", [])) - set(progress.get("en_pages", []))
+    if pages and all(page["n"] in translated for page in pages):
+        return "complete"
+    return "queued"

@@ -43,11 +43,11 @@
       '<section class="rw-panel"><h3>' + PR.t("目标与里程碑") + '</h3><p class="rw-source">' + PR.t("为阅读目标设置日期并关联论文，进度与阅读看板同步。") + '</p><form data-progress-form="milestone"><input type="hidden" name="id"><div class="rw-form-grid">' +
       field("title", PR.t("目标名称"), input("title", "text", 'required maxlength="160"')) +
       field("start_date", PR.t("开始日期"), input("start_date", "date", 'required')) + field("end_date", PR.t("结束日期"), input("end_date", "date", 'required')) +
-      field("recurrence", PR.t("重复"), '<select name="recurrence"><option value="once">' + PR.t("单次") + '</option><option value="weekly">' + PR.t("每周") + '</option></select>') +
+      field("recurrence", PR.t("重复"), '<select class="input" name="recurrence"><option value="once">' + PR.t("单次") + '</option><option value="weekly">' + PR.t("每周") + '</option></select>') +
       field("color", PR.t("颜色"), input("color", "color", 'value="#6b9eb1"')) + '</div><fieldset class="rw-progress-papers"><legend>' + PR.t("关联论文") + '</legend><div data-progress-papers></div></fieldset>' +
       '<div class="actions"><button class="btn accent" type="submit">' + PR.t("保存里程碑") + '</button><button class="btn line" type="button" data-progress="reset">' + PR.t("清空") + '</button></div></form><div class="rw-list" data-progress-milestones></div></section>' +
       '<section class="rw-panel"><h3>' + PR.t("追踪研究") + '</h3><form data-progress-form="follow"><div class="rw-form-grid">' +
-      field("kind", PR.t("追踪类型"), '<select name="kind"><option value="topic">' + PR.t("研究主题") + '</option><option value="author">' + PR.t("OpenAlex 作者 ID") + '</option></select>') +
+      field("kind", PR.t("追踪类型"), '<select class="input" name="kind"><option value="topic">' + PR.t("研究主题") + '</option><option value="author">' + PR.t("OpenAlex 作者 ID") + '</option></select>') +
       field("value", PR.t("主题或作者 ID"), input("value", "text", 'required maxlength="500"')) + field("label", PR.t("显示名称（选填）"), input("label", "text", 'maxlength="160"')) +
       '</div><p class="rw-source">' + PR.t("作者请填写 OpenAlex 的 A 开头数字 ID，而不是姓名，以免混淆同名作者。") + '</p><button class="btn accent" type="submit">' + PR.t("添加追踪") + '</button></form><div class="rw-list" data-progress-follows></div></section>';
     root.addEventListener("submit", submit);

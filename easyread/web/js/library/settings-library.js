@@ -6,10 +6,11 @@
   const L = PR.lib;
   const autoHint = id => id === "questions" ? PR.t("有问题没回答时才出现") : id === "translating" ? PR.t("有论文在翻译时才出现") : "";
 
-  function row(o) {  // o: {name, label, depth, sub, pinKey, hideKey, custom, fixed}；自建分类的 name 是完整路径，改名时可以改成别的路径来移动
+  function row(o) {
     const pinned = o.pinKey && L.side.pinned.includes(o.pinKey);
-    if (o.renaming) return '<div class="sb-row"><input class="input" id="libRenameInput" value="' + PR.esc(o.name) + '" maxlength="' + PR.catTree.MAX_PATH + '"><button class="btn sm accent" data-lib="rename-ok" data-c="' + PR.esc(o.name) + '">' + PR.t("好") + '</button><button class="btn sm" data-lib="cancel">' + PR.t("取消") + "</button></div>";
-    return '<div class="sb-row"><span class="sb-name"' + (o.depth ? ' style="padding-left:' + o.depth * 16 + 'px"' : "") + ">" + PR.icon(o.custom ? "folder" : "book", "sm") + "<b>" + PR.esc(o.label || o.name) + "</b>" + (o.sub ? "<small>" + PR.esc(o.sub) + "</small>" : "") + "</span>" +
+    if (o.renaming) return '<div class="sb-row"><input class="input" id="libRenameInput" value="' + PR.esc(PR.catTree.leaf(o.name)) + '" maxlength="' + PR.catTree.MAX_NAME + '"><button class="btn sm accent" data-lib="rename-ok" data-c="' + PR.esc(o.name) + '">' + PR.t("好") + '</button><button class="btn sm" data-lib="cancel">' + PR.t("取消") + "</button></div>";
+    const icon = o.custom ? (L.catIcon ? L.catIcon(o.name) : "tag") : (o.icon || "book");
+    return '<div class="sb-row"><span class="sb-name">' + PR.icon(icon, "sm") + "<b>" + PR.esc(o.label || o.name) + "</b>" + (o.sub ? "<small>" + PR.esc(o.sub) + "</small>" : "") + "</span>" +
       (o.custom ? '<button class="btn sm" data-lib="rename" data-c="' + PR.esc(o.name) + '">' + PR.t("改名") + '</button><button class="btn sm danger" data-lib="del" data-c="' + PR.esc(o.name) + '">' + PR.t("删除") + "</button>" : "") +
       (o.pinKey ? '<button class="sb-pin' + (pinned ? " on" : "") + '" data-lib="pin" data-key="' + PR.esc(o.pinKey) + '" title="' + (pinned ? PR.t("取消置顶") : PR.t("置顶到侧栏最上面")) + '">' + PR.icon("pin", "sm") + "</button>" : '<span class="sb-pin-space"></span>') +
       '<input type="checkbox" class="switch" title="' + PR.t("在侧栏显示") + '"' + (o.fixed ? " checked disabled" : ' data-libshow="' + PR.esc(o.hideKey) + '"' + (L.side.hidden.includes(o.hideKey) ? "" : " checked")) + "></div>";
@@ -22,10 +23,10 @@
       return '<p class="set-lead">' + PR.t("文献库左侧栏里显示哪些分类。开关控制显示或隐藏，图钉是置顶。一篇论文可以放进好几个分类：在论文上右键，或者把它拖到侧栏的分类上。改动立刻生效。") + "</p>" +
         '<h4 class="set-h">' + PR.t("内置分类") + '</h4><div class="sb-list">' +
         row({ name: PR.t("全部"), sub: PR.t("始终显示"), fixed: true }) +
-        L.VIEWS.filter(([k]) => k !== "all" && k !== "archived").map(([k, name, , filter]) => row({ name, sub: autoHint(k) || PR.t("{n} 篇", { n: count(filter) }), pinKey: "v:" + k, hideKey: k })).join("") + "</div>" +
+        L.VIEWS.filter(([k]) => k !== "all" && k !== "archived" && !k.startsWith("project-")).map(([k, name, icon, filter]) => row({ name, icon: icon || "book", sub: autoHint(k) || PR.t("{n} 篇", { n: count(filter) }), pinKey: "v:" + k, hideKey: k })).join("") + "</div>" +
         '<h4 class="set-h">' + PR.t("我的分类") + '</h4><div class="sb-list">' +
-        (cats.map((c) => row({ name: c, label: PR.catTree.leaf(c), depth: PR.catTree.depth(c), sub: PR.t("{n} 篇", { n: count((x) => !x.archived && L.inCat(x, c)) }), pinKey: "c:" + c, hideKey: "c:" + c, custom: true, renaming: s.libRename === c })).join("") || '<p class="hint">' + PR.t("还没有自建分类。") + "</p>") +
-        '</div><div class="cm-form-acts" style="margin-top:10px"><input class="input" id="libNewInput" placeholder="' + PR.t("新分类的名字，“父/子”建子分类") + '" maxlength="' + PR.catTree.MAX_PATH + '" style="max-width:280px"><button class="btn sm line" data-lib="add">' + PR.icon("plus", "sm") + PR.t("新建分类") + "</button></div>";
+        (cats.map((c) => row({ name: c, label: PR.catTree.label(c), sub: PR.t("{n} 篇", { n: count((x) => !x.archived && L.inCat(x, c)) }), pinKey: "c:" + c, hideKey: "c:" + c, custom: true, renaming: s.libRename === c })).join("") || '<p class="hint">' + PR.t("还没有自建分类。") + "</p>") +
+        '</div><div class="cm-form-acts" style="margin-top:10px"><input class="input" id="libNewInput" placeholder="' + PR.t("新分类名称") + '" maxlength="' + PR.catTree.MAX_NAME + '" style="max-width:280px"><button class="btn sm line" data-lib="add">' + PR.icon("plus", "sm") + PR.t("新建分类") + "</button></div>";
     },
     async click(e, s) {
       const b = e.target.closest("[data-lib]");
@@ -35,7 +36,11 @@
       if (act === "pin") L.togglePin(b.dataset.key);
       if (act === "rename") s.libRename = c;
       if (act === "cancel") s.libRename = null;
-      if (act === "rename-ok") { L.renameCat(c, PR.$("#libRenameInput").value); s.libRename = null; }
+      if (act === "rename-ok") {
+        const par = PR.catTree.parent(c), raw = PR.$("#libRenameInput").value;
+        L.renameCat(c, par ? PR.catTree.make(par, raw) : raw);
+        s.libRename = null;
+      }
       if (act === "del") await L.deleteCat(c, b);
       return true;
     },

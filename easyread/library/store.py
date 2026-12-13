@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import os
 import time
+import uuid
 from contextlib import contextmanager
 from collections.abc import Callable
 from datetime import datetime, timezone
@@ -49,7 +50,8 @@ def read_json(path: Path, default=None):
 
 def write_json_atomic(path: Path, data) -> None:
     path = Path(path)
-    tmp = path.with_name(f".{path.name}.{os.getpid()}.{time.monotonic_ns()}.tmp")
+    # Windows 上 Python 3.12 及更早版本的 monotonic 刻度约 15.6 ms，同一进程内的线程可能撞名，用随机后缀保证唯一。
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.{uuid.uuid4().hex}.tmp")
     with open(tmp, "w", encoding="utf-8", newline="\n") as f:
         json.dump(data, f, ensure_ascii=False, indent=1)
         f.write("\n")
@@ -287,12 +289,20 @@ class Workspace:
 
     def patch_item(self, fields: dict) -> dict:
         allowed = {"tags", "status", "starred", "rating", "last_opened", "meta_override", "archived",
-                   "reading_plan", "interested", "manual_order", "paper_ref"}
+                   "reading_plan", "interested", "manual_order", "paper_ref", "ai_indexed"}
+        if "ai_indexed" in fields and type(fields["ai_indexed"]) is not bool:
+            raise ValueError("ai_indexed must be boolean")
+        category = fields.get("add_category")
+        if "add_category" in fields and (not isinstance(category, str) or not category.strip()
+                                         or len(category) > 120 or "tags" in fields):
+            raise ValueError("Invalid category")
 
         def apply(item):
             for k, v in fields.items():
                 if k in allowed:
                     item[k] = v
+            if category and category not in item.get("tags", []):
+                item["tags"] = [*item.get("tags", []), category]
             item["updated"] = now_iso()
             return item
         return self.update("item", apply)

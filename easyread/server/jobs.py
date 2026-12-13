@@ -9,7 +9,7 @@ from uuid import uuid4
 
 from ..chat import chat_models
 from ..app import config
-from ..translate import langs, translate, instructions
+from ..translate import langs, translate, instructions, sentence_repair
 from ..engines import usage
 from ..engines.timing import Timeline
 from ..engines.engines import Cancelled, EngineError
@@ -20,6 +20,7 @@ from ..library.store import DataReadError, Workspace, now_iso
 from .task_notices import notify
 from .paper_workers import worker_count
 from .paper_scheduling import PaperScheduling, PaperQueue
+from .similar_tasks import SimilarTasks
 
 
 def engine_for(cfg: dict, model: str | None) -> dict:
@@ -38,6 +39,7 @@ class Jobs(PaperScheduling):
     def __init__(self, lib: Library, observer=None):
         self.lib = lib
         self.observer = observer
+        self.similar = SimilarTasks(lib)
         self.bulk = PaperQueue()  # Model-backed paper work only.
         self.prepare = PaperQueue()
         self.small: queue.Queue[dict] = queue.Queue()
@@ -84,7 +86,13 @@ class Jobs(PaperScheduling):
         else:
             # Legacy queued explicit requests may not have started yet.
             pages = wanted if planned and not job.get("cap_check") else [n for n in wanted if n not in skip]
-        if not pages:
+        pending = set(tl.get("boundary_pending", []))
+        sentence_only = set(job.get("sentence_pages", []))
+        pages = [n for n in pages if n not in sentence_only]
+        scope = set(wanted)
+        repair = sorted(n for n in pending if n in sentence_only or
+                        (n in scope or n - 1 in scope) and n not in pages and n - 1 not in pages)
+        if not pages and not repair:
             self._write(ws, state="done", message=tr("选定范围已整理完") if read else tr("选定范围已译完"))
             return
 
@@ -111,7 +119,11 @@ class Jobs(PaperScheduling):
 
         started = time.time()
         try:
-            failed = translate.translate_pages(ws, cfg, pages, cancel, report, meter, read)
+            failed = translate.translate_pages(ws, cfg, pages, cancel, report, meter, read,
+                                               **({"repair_only": repair} if repair else {}))
+            if not read and pages:
+                from ..chat.category_suggestions import after_translation
+                after_translation(self.lib, ws, cfg, cancel, pages, failed, meter)
         finally:  # 取消、出错也把已经花掉的记上
             run = meter.snapshot()
             self._write(ws, timing=timeline.snapshot())
@@ -120,12 +132,19 @@ class Jobs(PaperScheduling):
         minutes = max(1, round((time.time() - started) / 60))
         if failed:
             first = next(iter(failed.values()))
-            self._write(ws, state="partial", failed={str(k): v for k, v in failed.items()}, error=first,
-                        message=(tr("{ok} 页好了，", ok=len(pages) - len(failed)) if len(failed) < len(pages) else "")
-                        + (tr("{n} 页没整理成功", n=len(failed)) if read else tr("{n} 页没译成功", n=len(failed))))
+            boundaries = [p for p, reason in failed.items() if isinstance(reason, sentence_repair.PendingSentence)]
+            count = len(failed) - len(boundaries)
+            message = []
+            if count:
+                message.append(tr("{n} 页没整理成功", n=count) if read else tr("{n} 页没译成功", n=count))
+            if boundaries:
+                message.append(tr("{n} 处跨页句待补", n=len(boundaries)))
+            self._write(ws, state="partial", failed={str(k): v for k, v in failed.items()}, boundary_failed=boundaries,
+                        error=first, message=tr("、").join(message))
         else:
             self._write(ws, state="done", failed={}, error="",
-                        message=tr("原文整理完成（{n} 页，用时约 {m} 分钟）", n=len(pages), m=minutes) if read
+                        message=tr("跨页句已核对") if repair and not pages else
+                        tr("原文整理完成（{n} 页，用时约 {m} 分钟）", n=len(pages), m=minutes) if read
                         else tr("翻译完成（{n} 页，用时约 {m} 分钟）", n=len(pages), m=minutes))
 
     # ---------- 小任务 ----------
@@ -169,7 +188,7 @@ class Jobs(PaperScheduling):
 
     def busy(self) -> bool:
         """还有整篇翻译或小任务没做完（关页自动退出时要等它们）。"""
-        if self.cancels or not self.bulk.empty() or not self.prepare.empty() or not self.small.empty():
+        if self.cancels or not self.bulk.empty() or not self.prepare.empty() or not self.small.empty() or self.similar.busy():
             return True
         with self.lock:
             return any(j["state"] in ("queued", "running") for j in self.recent)

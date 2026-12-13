@@ -113,7 +113,7 @@
                 PR.icon("question", "sm") +
               '</button>' +
             '</div>' +
-            '<select id="smartMode" class="smart-select">' +
+            '<select id="smartMode" class="input smart-select">' +
               '<option value="auto">' + PR.t("AI 自动标注") + '</option>' +
               '<option value="suggest">' + PR.t("AI 建议标注") + '</option>' +
               '<option value="purpose">' + PR.t("依研究目的标注") + '</option>' +
@@ -148,7 +148,7 @@
         '</section>' +
         '<div class="smart-field smart-section-field" hidden>' +
           '<label class="smart-group-label" for="smartSection">' + PR.t("章节") + '</label>' +
-          '<select id="smartSection" class="smart-select">' + sections.map((s) => '<option value="' + PR.esc(s.id) + '">' + PR.esc(s.label) + '</option>').join("") + '</select>' +
+          '<select id="smartSection" class="input smart-select">' + sections.map((s) => '<option value="' + PR.esc(s.id) + '">' + PR.esc(s.label) + '</option>').join("") + '</select>' +
         '</div>' +
         '<div class="smart-field smart-purpose-field">' +
           '<label class="smart-group-label" for="smartPurpose">' + PR.t("研究目的（可选）") + '</label>' +

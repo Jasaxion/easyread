@@ -1,6 +1,6 @@
 """Claude Code / Codex CLI 的本地模型建议，给设置页用。
 
-- Codex：优先读 config.toml 的 model_catalog_json，未配置时读 models_cache.json；
+- Codex：优先读 config.toml 的 model_catalog_json，未配置时设置页查询当前 CLI 模型目录并回退 models_cache.json；
   只展示 visibility=list 的模型，沿用目录中的排序和推理强度；
   没有可用名单时用 config.toml 的 model 作建议，不代表服务商已验证可用。
 - Claude：opus / sonnet / haiku 是 Claude Code 的别名，会用它支持的最新版；
@@ -17,6 +17,7 @@ import threading
 from pathlib import Path
 
 from ..chat import chat_models
+from . import codex_catalog as _codex_cli_catalog
 from ..engines import engines
 from .i18n import tr
 from .log import log
@@ -45,7 +46,7 @@ def codex_catalog(data) -> list[dict]:
              "default_reasoning": m.get("default_reasoning_level") or ""} for m in ms]
 
 
-def codex() -> dict:
+def codex(options=None, fresh=False) -> dict:
     """本机 Codex 目录；显式目录不可用时不混入旧缓存，也不调用模型或修改 CLI 配置。"""
     out: list[dict] = []
     settings: dict = {}
@@ -65,12 +66,17 @@ def codex() -> dict:
         source_kind = "models_cache" if catalog == "" else "model_catalog_json"
         if not isinstance(catalog, str):
             raise ValueError("Invalid Codex model_catalog_json path")
-        source = Path(catalog).expanduser() if catalog else home / "models_cache.json"
-        if not source.is_absolute():
-            source = home / source
-        data = json.loads(source.read_text(encoding="utf-8-sig"))
-        out = codex_catalog(data)
-        diagnostics.append({"source": source_kind, "status": "ok" if out else "filtered_empty" if data["models"] else "empty"})
+        live = _codex_cli_catalog.models(home, options, fresh) if (catalog == "" and options is not None) else []
+        if live:
+            out = codex_catalog({"models": live})
+            diagnostics.append({"source": "cli", "status": "ok" if out else "filtered_empty"})
+        else:
+            source = Path(catalog).expanduser() if catalog else home / "models_cache.json"
+            if not source.is_absolute():
+                source = home / source
+            data = json.loads(source.read_text(encoding="utf-8-sig"))
+            out = codex_catalog(data)
+            diagnostics.append({"source": source_kind, "status": "ok" if out else "filtered_empty" if data["models"] else "empty"})
     except FileNotFoundError:
         diagnostics.append({"source": source_kind, "status": "missing"})
     except OSError:
@@ -151,10 +157,11 @@ def _probe(exe: str, version: str) -> None:
     chat_models.remember("_claude_version", version)
 
 
-def listing() -> dict:
+def listing(codex_options=None, fresh=False) -> dict:
     from . import config, agent_models, pi_models
     cfg = config.load()
-    catalog = {"claude": claude(), "codex": codex(), "agy": agent_models.antigravity(cfg.get("agy") or {}),
+    catalog = {"claude": claude(), "codex": codex(codex_options, fresh),
+               "agy": agent_models.antigravity(cfg.get("agy") or {}),
                "pi": pi_models.catalog(cfg.get("pi") or {})}
     for engine in (*engines.agent_cli.ENGINES, "pi"):
         last = chat_models.actual_of("last-default:" + engine)

@@ -23,11 +23,9 @@ from ..library.paperdata import add_discussion, fill_zh, merge_blocks, set_block
 from ..library.store import Workspace
 from .page_scope import references_page, scope_pages
 from .translator_checks import journal, save_checks as _save_checks
-from . import batch_repair, instructions, figure_images, footnotes
+from . import batch_repair, instructions, figure_images, footnotes, sentence_repair
 
 _merge_lock = threading.Lock()  # 并发翻译时，并入 paper.json 和重算原页定位一次只做一个
-# 用量到顶、余额不足这类错误，后面的批次也一定失败：直接停，剩下的页记为没译，等额度恢复后一键重试
-_QUOTA = re.compile(r"session limit|usage limit|rate limit reached|insufficient_quota|余额不足|额度|接口返回 40[12]|insufficient balance|API returned 40[12]", re.I)  # i18n-ok
 
 
 def prepare(ws: Workspace) -> None:
@@ -226,7 +224,7 @@ def _one_batch(ws: Workspace, cfg: dict, batch: list[int], total_pages: int, can
         _unify_terms(ws, data, batch)
         drop = _one_references(ws, data, batch)
         with stage(meter, "save"):
-            merge_blocks(ws, data, done=keep, replace_pages=keep, en_only=read, drop_ids=drop)
+            merge_blocks(ws, data, done=keep, replace_pages=keep, en_only=read, drop_ids=drop, check_boundaries=True)
         _save_checks(ws, data.get("checks"), batch)
         try:
             with stage(meter, "locate"):
@@ -275,7 +273,8 @@ def _batches(pages: list[int], size: int, en_pages: set[int]) -> list[list[int]]
     return out
 
 
-def translate_pages(ws: Workspace, cfg: dict, pages: list[int], cancel, report, meter=None, read=False) -> dict[int, str]:
+def translate_pages(ws: Workspace, cfg: dict, pages: list[int], cancel, report, meter=None, read=False,
+                    repair_only=()) -> dict[int, str]:
     """翻译给定的页（已完成的页会重译并替换；只读原文整理过的页就地补译文）。report(done, total, message)；
     meter 收集 token 用量。read：只读原文，把页整理成块但不翻译。返回没做成的页 {页码: 原因}。"""
     if (ws.load("paper") or {}).get("meta", {}).get("source_type") == "web":
@@ -291,6 +290,8 @@ def translate_pages(ws: Workspace, cfg: dict, pages: list[int], cancel, report, 
             merge_blocks(ws, {"blocks": []}, done=blank)
         pages = [n for n in pages if n not in blank]
     if not pages:
+        if repair_only:
+            return sentence_repair.settle(ws, engines.for_translation(cfg), repair_only, cancel, meter)
         report(len(blank), len(blank), tr("结束，全部成功"))
         return {}
     if blank:
@@ -414,7 +415,7 @@ def translate_pages(ws: Workspace, cfg: dict, pages: list[int], cancel, report, 
                 log.warning("翻译失败 %s %s: %s", ws.id, todo, err[:300])
                 if cancel.is_set():
                     raise engines.Cancelled()
-                if _QUOTA.search(err) or netcheck.offline(err):
+                if netcheck.cannot_continue(err):
                     state["quota"] = err[:300]
                     journal(ws, tr("额度用完或连不上，停止翻译剩下的页"))
                     break
@@ -443,7 +444,12 @@ def translate_pages(ws: Workspace, cfg: dict, pages: list[int], cancel, report, 
         failed.update(dict.fromkeys(e.pages, err) if err else {})
         state["ok"].update([] if err else e.pages)
         journal(ws, tr("{pages} 失败：{err}", pages=label(e.pages), err=err) if err else tr("{pages} 完成", pages=label(e.pages)))
-    if not read and len(batches) > 1 and not state["quota"] and state["ok"]:
+    edges = set(repair_only) | {n for p in state["ok"] for n in (p, p + 1)}
+    edges = {n for n in edges if not {n - 1, n}.intersection(failed)}
+    boundary_errors = sentence_repair.settle(ws, cfg, edges, cancel, meter, quota=state["quota"])
+    failed.update(boundary_errors)
+    blocked = state["quota"] or any(netcheck.cannot_continue(err) for err in boundary_errors.values())
+    if not read and len(batches) > 1 and not blocked and state["ok"]:
         try:  # 检查失败或这时取消，都不影响已经译好的内容：照常结束，不算取消
             report(state["done"], len(pages), tr("正在检查术语一致性"))
             consistency.check(ws, cfg, sorted(state["ok"]), cancel, meter, journal, _merge_lock)
@@ -452,7 +458,7 @@ def translate_pages(ws: Workspace, cfg: dict, pages: list[int], cancel, report, 
         except Exception as e:  # noqa: BLE001
             journal(ws, tr("术语一致性检查没做成：{err}", err=str(e)[:300]))
             log.warning("术语一致性检查失败 %s: %s", ws.id, e)
-    if not read and state["ok"]:
+    if not read and not blocked and state["ok"]:
         figure_images.generate(ws, cfg, state["ok"], cancel,
                                lambda msg: report(state["done"], len(pages), msg), meter)
     journal(ws, tr("结束，{n} 页失败：{pages}", n=len(failed), pages=sorted(failed)) if failed else tr("结束，全部成功"))

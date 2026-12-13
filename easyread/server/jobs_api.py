@@ -26,7 +26,8 @@ def library_state(app):
         if job:
             item = {**item, "job": job_state(job, cfg)}
         items.append(item)
-    return {"items": items, "library_id": pwa.library_id(lib), "token": app.token, "jobs": app.jobs.small_status(),
+    return {"items": items, "projects": app.folder_watch.projects() if getattr(app, "folder_watch", None) else [],
+            "library_id": pwa.library_id(lib), "token": app.token, "jobs": app.jobs.small_status(),
             "library_status": app.location.status, "other_device": app.location.marker.other_device(),
             "engine": cfg.get("engine"), "engine_label": cli_models.engine_label(cfg),
             "research_statuses": research_api.statuses(lib.root),

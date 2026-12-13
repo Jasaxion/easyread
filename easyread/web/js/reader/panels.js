@@ -16,6 +16,7 @@
     return p;
   };
   PR.prefs = Object.assign({}, DEF, PR.migratePrefs(PR.ls.get("easyread-prefs", {})));
+  PR.prefs.dockSide = PR.savedDockSide(PR.prefs);
   PR.persistReaderPrefs = function () {
     const p = PR.prefs;
     PR.ls.set("easyread-prefs", Object.assign(PR.migratePrefs(PR.ls.get("easyread-prefs", {})), p));
@@ -27,10 +28,12 @@
     root.style.setProperty("--lh", p.lh);
     root.style.setProperty("--measure", p.measure + "em");
     PR.applyTheme(p.theme);
+    PR.applyReadingFont(p, root);
     body.classList.toggle("font-sans", p.font === "sans");
     body.classList.toggle("mode-bi", p.mode === "bi");
     body.classList.toggle("no-margin", !p.margin || p.marginLayout === "collapsed");
     body.classList.toggle("notes-expanded", !!p.margin && p.marginLayout === "inline");
+    body.classList.toggle("dock-left", p.dockSide === "left");
     if (PR.applyReadingLanguage) PR.applyReadingLanguage();
     PR.persistReaderPrefs();
   };
@@ -44,6 +47,8 @@
     if (k === "marginLayout") {
       PR.prefs.margin = v !== "collapsed";
       PR.$$(".blk.notes-open").forEach(el => el.classList.remove("notes-open"));
+    } else if (k === "margin") {
+      PR.prefs.marginLayout = v ? (PR.prefs.marginLayout === "collapsed" ? "auto" : PR.prefs.marginLayout) : "collapsed";
     }
     PR.applyPrefs();
     if (node) window.scrollBy(0, (PR.webRect?.(node) || node.getBoundingClientRect()).top - before);  // 调字号时阅读位置不跳
@@ -57,32 +62,59 @@
     return '<div class="seg">' + opts.map(([v, label]) => '<button data-p="' + key + '" data-v="' + v + '" class="' + (String(PR.prefs[key]) === String(v) ? "on" : "") + '">' + label + "</button>").join("") + "</div>";
   }
   function slider(key, label, unit) {
-    const { min, max, step } = PR.typeRanges[key];
-    return '<div class="row slider"><span>' + label + '</span><input type="range" data-r="' + key + '" min="' + min + '" max="' + max + '" step="' + step + '" value="' + PR.prefs[key] + '"><b data-rv="' + key + '">' + PR.prefs[key] + unit + "</b></div>";
+    return PR.typeSlider(key, label, unit, PR.prefs[key], PR.typeRanges[key]);
   }
   PR.renderSettings = function () {
     PR.$("#settings").innerHTML =
       '<div class="row view-row-narrow">' + PR.viewSegHtml(true) + "</div>" +
       slider("fs", PR.t("字号"), " px") + slider("measure", PR.t("版心"), PR.t(" 字")) + slider("lh", PR.t("行距"), "") +
-      '<div class="row"><span>' + PR.t("字体") + "</span>" + segHtml("font", [["serif", PR.t("宋体")], ["sans", PR.t("黑体")]]) + "</div>" +
+      '<div class="row"><span>' + PR.t("字体") + "</span>" + PR.readingFontField(PR.prefs) + "</div>" +
       '<div class="row"><span>' + PR.t("边注布局") + "</span>" + segHtml("marginLayout", [["auto", PR.t("自动")], ["inline", PR.t("段后展开")], ["collapsed", PR.t("数字角标")]]) + "</div>" +
+      '<div class="row dock-position"><span>' + PR.t("侧栏位置") + "</span>" + segHtml("dockSide", [["left", PR.t("左侧")], ["right", PR.t("右侧")]]) + "</div>" +
       '<div class="row hintrow"><button class="linkish" data-reset-type>' + PR.t("恢复默认") + '</button><span class="grow"></span>' +
       (PR.store.mode === "server" ? '<button class="linkish" data-open-settings="reading">' + PR.t("更多设置…") + "</button>" : "") + "</div>";
   };
   function syncSettings() {
-    PR.$$("#settings [data-r]").forEach((r) => { r.value = PR.prefs[r.dataset.r]; });
-    PR.$$("#settings [data-rv]").forEach((b) => { const k = b.dataset.rv; b.textContent = PR.prefs[k] + ({ fs: " px", measure: PR.t(" 字") }[k] || ""); });
+    for (const slider of PR.$$("#settings [data-r]")) {
+      const row = slider.parentElement;
+      slider.value = PR.prefs[slider.dataset.r];
+      row.querySelector("[data-rv]").value = slider.value;
+      row.querySelector('[data-step="-1"]').disabled = slider.valueAsNumber <= Number(slider.min);
+      row.querySelector('[data-step="1"]').disabled = slider.valueAsNumber >= Number(slider.max);
+    }
   }
   PR.$("#settings").addEventListener("input", (e) => {
-    const r = e.target.closest("[data-r]");
-    if (r) PR.setPref(r.dataset.r, +r.value, true);
+    if (e.target.matches("[data-r]")) e.target.parentElement.querySelector("[data-rv]").value = e.target.value;
+  });
+  PR.$("#settings").addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && !e.isComposing && e.target.matches("[data-rv]")) {
+      e.preventDefault(); e.target.blur();
+    }
+  });
+  PR.$("#settings").addEventListener("change", (e) => {
+    if (e.target.matches("[data-r], [data-rv]")) {
+      const slider = e.target.closest(".type-slider").querySelector("[data-r]");
+      if (!Number.isFinite(e.target.valueAsNumber)) return syncSettings();
+      slider.value = e.target.value;
+      return PR.setPref(slider.dataset.r, slider.valueAsNumber, true);
+    }
+    if (e.target.matches(".reading-font") && e.detail) {
+      PR.prefs.customFont = e.detail.customFont;
+      PR.setPref("font", e.detail.font, true);
+    }
   });
   PR.$("#settings").addEventListener("click", (e) => {
+    const step = e.target.closest("[data-step]");
+    if (step) {
+      const slider = step.parentElement.querySelector("[data-r]");
+      slider.stepUp(Number(step.dataset.step));
+      return PR.setPref(slider.dataset.r, slider.valueAsNumber, true);
+    }
     const os = e.target.closest("[data-open-settings]");
     if (os) { PR.$("#settings").classList.remove("open"); return PR.openSettings(os.dataset.openSettings); }
     if (e.target.closest("[data-reset-type]")) return PR.resetAllType();
     const view = e.target.closest("[data-view]");
-    if (view) return PR.setView(view.dataset.view);
+    if (view) return PR.setView(view.dataset.view, true);
     const order = e.target.closest("[data-order]");
     if (order) return PR.setBiOrder(order.dataset.order);
     const b = e.target.closest("[data-p]");
@@ -121,7 +153,7 @@
   PR.on("ui-changed", () => { PR.applyFeatures(); PR.hideBlockbar && PR.hideBlockbar(); PR.renderMargin && PR.renderMargin(); });
   PR.$("#bar").addEventListener("click", (e) => {
     const v = e.target.closest("[data-view]");
-    if (v) return PR.setView(v.dataset.view);
+    if (v) return PR.setView(v.dataset.view, true);
     if (e.target.closest("[data-order-menu]")) return PR.toggleOrderMenu();
     const a = e.target.closest("[data-act]");
     if (!a) return;
@@ -132,7 +164,7 @@
     if (act === "settings") { PR.renderSettings(); PR.$("#settings").classList.toggle("open"); }
   });
   document.addEventListener("mousedown", (e) => {
-    if (!e.target.closest("#settings, [data-act=settings]")) PR.$("#settings").classList.remove("open");
+    if (!e.target.closest("#settings, .reading-font-list, [data-act=settings]")) PR.$("#settings").classList.remove("open");
     if (!e.target.closest("#popover, a.cite, a.xref, mark.hl, .stale-tag, #blockbar")) PR.hidePopover();
   });
   PR.on("status", ({ s, text }) => {
@@ -236,7 +268,9 @@
     return '<div class="about"><h3>' + (en ? PR.t("英文原文") : PR.t("译文")) + "</h3><p>" + (en ? PR.t("{done} / {n} 页，其中 {en} 页没有翻译。", { done, n: (m.pages || []).length, en }) : PR.t("{done} / {n} 页。", { done, n: (m.pages || []).length })) + PR.esc(tr.note || "") + "</p>" +
       "<h3>" + PR.t("保存") + "</h3><p>" + status + "</p>" + (PR.store.pending ? "<p>" + PR.t("还有 {n} 条修改在等待写入。", { n: PR.store.pending }) + "</p>" : "") +
       '<div class="row">' + (pdf ? '<a class="btn sm line" href="' + pdf + '" target="_blank" rel="noopener">' + PR.t("打开原 PDF") + "</a>" : "") +
-      '<button class="btn sm line" data-x="md">' + PR.t("导出笔记…") + "</button>" + (PR.store.mode === "static" && !S.demo ? '<button class="btn sm line" data-x="ops">' + PR.t("导出我的修改") + "</button>" : "") + "</div>" +
+      '<button class="btn sm line" data-x="md">' + PR.t("导出笔记…") + "</button>" +
+      (PR.store.mode === "server" ? '<button class="btn sm line" data-x="epub">' + PR.t("导出 EPUB（电纸书）") + "</button>" : "") +
+      (PR.store.mode === "static" && !S.demo ? '<button class="btn sm line" data-x="ops">' + PR.t("导出我的修改") + "</button>" : "") + "</div>" +
       "<h3>" + PR.t("怎么用") + "</h3><p>" + PR.t("点一下段落，上方出现操作条：笔记、提问、问 AI、原文、改译文、原页。右键段落是完整菜单。选中文字可以用四种颜色划线、写笔记、提问；打开问 AI 时，选中的文字可以直接拖进输入框，一次引用多段。双击一段直接改译文。") + "</p>" +
       "<h3>" + PR.t("快捷键") + "</h3>" + (PR.keysOn
         ? '<div class="keyrows">' + PR.KEY_ACTIONS.filter(([id, , , , need]) => PR.keymap[id] && (!need || PR.feature(need))).map(([id, label]) => "<kbd>" + PR.esc(PR.keyOf(id)) + "</kbd><span>" + label + "</span>").join("") +
@@ -261,7 +295,12 @@
       return;
     }
     const x = e.target.closest("[data-x]");
-    if (x) x.dataset.x === "keys" ? PR.openSettings("keys") : x.dataset.x === "md" ? PR.openExport() : PR.download(x.dataset.x);
+    if (x) {
+      if (x.dataset.x === "keys") PR.openSettings("keys");
+      else if (x.dataset.x === "md") PR.openExport();
+      else if (x.dataset.x === "epub") { PR.toast(PR.t("正在打包…")); location.href = "/api/p/" + PR.pid + "/export?format=epub"; }
+      else PR.download(x.dataset.x);
+    }
   });
 
   PR.download = function (kind) {

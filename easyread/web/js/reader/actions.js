@@ -51,7 +51,7 @@
     el.classList.add("current");
     if (opts && opts.scroll) PR.centerOn(el);  // J/K：放到屏幕中间
     if (!opts || opts.bar !== false) showBar();
-    if (PR.syncPage && PR.$(".pv-follow input").checked) PR.syncPage(true);
+    if (PR.syncPage && PR.$(".pv-follow input").checked) PR.syncPage(true, current);
   };
 
   function showBar() {
@@ -82,9 +82,10 @@
   window.addEventListener("scroll", PR.throttle(placeBar, 30), { passive: true });
   window.addEventListener("resize", placeBar);
 
-  function blockMenu(id, where) {
+  function blockMenu(id, where, target) {
     const b = PR.blockById[id];
     const items = actionsFor(id).map((a) => ({ label: a.label, icon: a.icon, kbd: a.kbd, fn: a.fn }));
+    items.push(...(PR.mediaExportItems?.(b, blockHost(id), target) || []));
     if (b?.type === "figure" && PR.store.mode === "server") items.push({label: PR.t("重新截取图片"), icon: "edit", fn: () => PR.cropFigure(id)});
     if (b?.type === "figure" && b.src && PR.store.mode === "server" && S.figure_images_enabled) items.push({label: PR.t("重新生成译图"), icon: "redo", fn: () => PR.generateFigureImages([id], true)});
     items.push("-",
@@ -103,7 +104,7 @@
   function copyBlock(id, lang) {
     const b = PR.blockById[id];
     const t = lang === "en" ? ([b.en, b.caption_en, b.image_en, ...(b.items || []).map((i) => i.en)].filter(Boolean).join("\n")) : PR.blockKeys(b).map(PR.textFor).join("\n");
-    PR.copyText(PR.plain(t || (b.tex ? "$$" + b.tex + "$$" : ""))).then(() => PR.toast(PR.t("已复制"))).catch(error => PR.toast(PR.errorText(error)));
+    PR.copyText(PR.unlink(t || (b.tex ? "$$" + b.tex + "$$" : ""))).then(() => PR.toast(PR.t("已复制"))).catch(error => PR.toast(PR.errorText(error)));
   }
 
   /* 点击段落 = 设为当前段并出操作条；再点一次收起 */
@@ -122,7 +123,7 @@
     if (!blk || getSelection().toString() || e.target.closest("textarea")) return;
     e.preventDefault();
     PR.setCurrent(blk.dataset.id, { bar: false });
-    blockMenu(blk.dataset.id, { x: e.clientX, y: e.clientY });
+    blockMenu(blk.dataset.id, { x: e.clientX, y: e.clientY }, e.target);
   });
 
   /* 段落里的按钮：页码、角标、过期提示 */

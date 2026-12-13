@@ -59,6 +59,7 @@ DEFAULTS = {
     # 阅读页右侧“问 AI”的模型名单和默认模型，见 chat_models.py
     "chat": copy.deepcopy(DEFAULT_CHAT),
     "qa_model_policies": {},  # Optional per-entry Q&A policies; missing entries inherit qa_cli.
+    "answer_prompts": {"templates": [], "default": "standard"},
 }
 
 def _merge(base: dict, over: dict) -> dict:
@@ -94,6 +95,9 @@ def load() -> dict:
 
 def temp_library() -> bool:
     return bool(os.environ.get("EASYREAD_LIBRARY") or os.environ.get("COREAD_LIBRARY"))
+
+
+write_lock = SAVE_LOCK
 
 
 def save(patch: dict) -> dict:

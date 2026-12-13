@@ -35,14 +35,14 @@ def request_options(body):
     if not isinstance(ref, str) or not ref.strip() or len(ref) > 4096:
         raise ImportTaskError(tr("请输入有效的链接、编号或论文标题"))
     result = {"ref": ref.strip().strip("<>"), "kind": body.get("kind", "auto")}
-    if result["kind"] not in ("auto", "web", "pdf"):
+    if result["kind"] not in ("auto", "web", "pdf", "interactive"):
         raise ImportTaskError(tr("链接类型不正确"))
     for name, default in (("translate", True), ("read", False), ("pdf_export", False)):
         value = body.get(name, default)
         if type(value) is not bool:
             raise ImportTaskError(tr("导入选项必须是布尔值"))
         result[name] = value
-    for name, default, limit in (("scope", "all", 128), ("model", "", 200), ("target", "", 32), ("pdf_output_dir", "", 4096)):
+    for name, default, limit in (("scope", "all", 128), ("model", "", 200), ("target", "", 32), ("pdf_output_dir", "", 4096), ("category", "", 200)):
         value = body.get(name, default)
         if value is None and name == "scope":
             value = default
@@ -256,7 +256,8 @@ class ImportTasks:
             if not task.get("retry_pdf"):
                 result = finish_import(self.app, ws, fresh, options["translate"], scope=options["scope"],
                     read=options["read"], model=options["model"], target=options["target"], translation_extra=options["translation_extra"],
-                    resume_processing=bool(task.get("retry_of")) and options["translate"] and not (ws.load("job") or {}).get("translate"))
+                    resume_processing=bool(task.get("retry_of")) and options["translate"] and not (ws.load("job") or {}).get("translate"),
+                    category=options.get("category", ""), interactive=options.get("kind") == "interactive")
             if options["pdf_export"]:
                 try:
                     result["pdf_export"] = self.app.babeldoc.start(ws, model=options["model"], output_dir=options["pdf_output_dir"], regenerate=False)

@@ -19,9 +19,9 @@ from . import answer_styles
 from .images import receive_images, image_paths  # Stable reader/server attachment seam.
 from ..engines import engines, netcheck, openai_api, usage
 from ..engines import chat_tools
-from ..translate import langs
 from ..app.i18n import tr
 from ..app.log import log
+from ..translate import langs
 from ..translate.prompts import _block_text, _glossary_items
 from ..library.store import Workspace
 
@@ -176,21 +176,26 @@ def _marks_summary(ws: Workspace) -> str:
 
 
 def prompt(ws: Workspace, messages: list[dict], anchor: str | None, quote: str, engine: str, refs: list[dict] | None = None,
-           answer_style: str = answer_styles.DEFAULT, context_scope: str = "paper") -> str:
+           answer_style: str = answer_styles.DEFAULT, context_scope: str = "paper", evidence: str | None = None,
+           custom_prompt: str = "") -> str:
     answer_style = answer_styles.parse(answer_style)
     history = messages[-HISTORY:]
     convo = "\n\n".join(("读者" if m["role"] == "user" else "你") + "：" + m["content"] for m in history[:-1])  # i18n-ok
     ask = history[-1]["content"] if history else ""
     tool = chat_tools.paper_file_guidance(engine) if engine in engines.CLI_ENGINES else ""
-    want, colors = wants_marks(ask)
-    marks = _marks(ws, colors) if want else _marks_summary(ws)
     meta = ws.load("paper").get("meta")
     from ..research.language import output_rule
-    style = {answer_styles.STE100: answer_styles.ste100_instructions(meta),
-             answer_styles.XRAY: "用" + langs.reply_lang(meta) + "回答。\n" + answer_styles.XRAY_INSTRUCTIONS}.get(answer_style) or (  # i18n-ok: model instructions
-             "用" + langs.reply_lang(ws.load("paper").get("meta")) + "，直接、具体，能举例就举例。\n")  # i18n-ok
+    if custom_prompt:
+        style = "本次按读者设定的回答要求作答：\n" + custom_prompt + "\n\n"  # i18n-ok
+    else:
+        style = answer_styles.builtin_prompt(answer_style, meta)
+    if evidence is not None:
+        focus = _context(ws, anchor, quote, refs) if anchor or refs else ""
+        return "\n\n".join(filter(None, (output_rule(langs.reply_code(meta)) + style, evidence, focus, convo, ask)))
     if context_scope not in ("paper", "selection"):
         raise ValueError("Invalid paper context scope")
+    want, colors = wants_marks(ask)
+    marks = _marks(ws, colors) if want else _marks_summary(ws)
     focused = context_scope == "selection" and (anchor or refs)
     whole = "本轮参考引用段落及相邻内容。其余正文未附入。只依据已提供或已核对的材料回答。" if focused else _paper_context(ws)  # i18n-ok
     return ("你在陪读者读一篇学术论文，回答他边读边冒出来的问题。\n" + output_rule(langs.reply_code(meta)) + style  # i18n-ok
@@ -211,7 +216,7 @@ def prompt(ws: Workspace, messages: list[dict], anchor: str | None, quote: str, 
 
 # ---------- 流式输出 ----------
 
-def stream(ecfg: dict, text: str, cwd: Path, cancel: threading.Event, on_model=None, meter=None, images: list[Path] | None = None, *, qa: bool = False) -> Iterator[str]:
+def stream(ecfg: dict, text: str, cwd: Path, cancel: threading.Event, on_model=None, meter=None, images: list[Path] | None = None, *, qa: bool = False, library_scope: bool = False) -> Iterator[str]:
     """on_model(实际模型名)：Claude Code 开头会报它实际用的模型。meter：传了就记下这次回答的 token 用量。"""
     from ..engines import qa_capabilities
     if qa:
@@ -231,6 +236,10 @@ def stream(ecfg: dict, text: str, cwd: Path, cancel: threading.Event, on_model=N
     if images and engines.image_mode(ecfg) == "claude":
         text += "\n\n读者附上的图片，请用读图工具查看这些本地文件：\n" + "\n".join(str(path) for path in images)  # i18n-ok
     try:
+        if library_scope and e != "openai":
+            ecfg[e]["lean"] = True
+            yield engines.run(ecfg, text, cwd, images, cancel, meter)
+            return
         if e in engines.CLI_ENGINES:
             text += qa_capabilities.prompt_guidance(selected, e) if selected else chat_tools.research_prompt(e)
         if e == "claude":

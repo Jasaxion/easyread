@@ -13,7 +13,7 @@ body.rp-open #researchpanel { transform: none; }
 .rp-section h3 { margin:0; color:var(--ink-2); font:600 12px/1.5 var(--ui); }
 .rp-section .hint { margin:0; color:var(--ink-3); font:11.5px/1.6 var(--ui); }
 .rp-section > label:not(.rp-interest) { display:grid; gap:5px; color:var(--ink-2); font-size:12px; }
-.rp-section select { width:100%; min-height:34px; padding:5px 8px; border:1px solid var(--rule); border-radius:7px; background:var(--bg); color:var(--ink); }
+.rp-section select { width:100%; min-height:34px; padding:5px 28px 5px 8px; border:1px solid var(--rule); border-radius:7px; background-color:var(--bg); color:var(--ink); }
 .rp-status-controls { display:flex; align-items:center; gap:8px; min-width:0; }
 .rp-status-segment { display:grid; grid-template-columns:repeat(var(--rp-status-count, 4),minmax(0,1fr)); min-width:0; flex:1 1 0; overflow:hidden; }
 .rp-status-segment button { display:flex; align-items:center; justify-content:center; min-width:0; min-height:30px; height:auto; padding:4px 3px; text-align:center; line-height:1.25; white-space:normal; overflow-wrap:anywhere; }

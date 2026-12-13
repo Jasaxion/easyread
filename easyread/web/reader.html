@@ -39,6 +39,7 @@
 <link rel="stylesheet" href="/web/css/paper-note-editor.css">
 <link rel="stylesheet" href="/web/css/reader-chat.css">
 <link rel="stylesheet" href="/web/css/chat-images.css">
+<link rel="stylesheet" href="/web/css/chat-sources.css">
 <link rel="stylesheet" href="/web/css/settings.css">
 <link rel="stylesheet" href="/web/css/settings-admin.css">
 <link rel="stylesheet" href="/web/css/settings-qa-cli.css">
@@ -143,6 +144,41 @@
 <section id="researchpanel" class="side-panel" aria-label="研究知识工作区"></section>
 <aside id="readerDock" aria-label="阅读侧栏" hidden></aside>
 <div class="dialog-backdrop" id="readerDlg"><div class="dialog" role="dialog"></div></div>
+<dialog id="chatTemplateDialog" class="confirm" aria-labelledby="chatTemplateTitle">
+  <header><button type="button" class="btn icon" data-back hidden aria-label="返回模板列表"></button><h2 id="chatTemplateTitle">模板管理</h2><button type="button" class="btn icon" data-close aria-label="关闭">×</button></header>
+  <div data-overview>
+    <h3>内置模板</h3>
+    <ul data-builtins></ul>
+    <div class="template-heading"><h3>我的模板</h3><button type="button" class="btn sm" data-add>新建模板</button></div>
+    <ul data-custom></ul>
+  </div>
+  <section data-detail hidden>
+    <h3>回答要求</h3>
+    <div class="template-prompt" data-prompt tabindex="0"></div>
+    <div class="cf-acts"><button type="button" class="btn sm" data-copy>以此新建</button></div>
+  </section>
+  <form hidden>
+    <label>模板名称<input name="name" class="input" required></label>
+    <label>回答要求<textarea name="prompt" class="input" rows="4" required></textarea></label>
+    <p class="hint">回答要求会发给模型。模型、思考强度和参考范围在提问框中选择。</p>
+    <div class="cf-acts"><button type="button" class="btn sm" data-delete>删除</button><button type="button" class="btn sm" data-cancel>取消</button><button type="submit" class="btn sm accent">保存</button></div>
+  </form>
+  <p role="alert" hidden></p>
+</dialog>
+<dialog id="chatSources" aria-labelledby="chatSourcesTitle">
+  <header><h2 id="chatSourcesTitle">参考范围</h2><button type="button" class="btn sm" data-cancel>取消</button></header>
+  <div class="source-modes" role="radiogroup" aria-labelledby="chatSourcesTitle">
+    <label><input type="radio" name="source-mode" value="paper" checked>当前论文</label>
+    <label><input type="radio" name="source-mode" value="manual">手动选择</label>
+  </div>
+  <section data-picker hidden>
+    <input class="input" data-search type="search" aria-label="搜索分类或论文标题" placeholder="搜索分类或论文标题">
+    <label class="source-all"><input type="checkbox" data-all>全选当前列表</label>
+    <div class="source-list"></div>
+    <span class="hint" data-count></span>
+  </section>
+  <footer><span class="hint" role="status"></span><button class="btn accent" type="button" data-apply>使用此范围</button></footer>
+</dialog>
 <div class="dialog-backdrop" id="settingsDlg"><div class="dialog" role="dialog" aria-label="设置"></div></div>
 <div class="dialog-backdrop" id="textDlg"><div class="dialog wide" role="dialog"></div></div>
 
@@ -176,6 +212,7 @@
 <script src="/web/js/common/pwa.js"></script>
 <script src="/web/js/common/pwa-ui.js"></script>
 <script src="/web/js/common/reader-typography.js"></script>
+<script src="/web/js/common/font-picker.js"></script>
 <script src="/web/js/common/usage.js"></script>
 <script src="/web/js/common/page-cap.js"></script>
 <script src="/web/js/common/theme.js"></script>
@@ -203,9 +240,11 @@
 <script src="/web/js/reader/margin.js"></script>
 <script src="/web/js/reader/math-marks.js"></script>
 <script src="/web/js/reader/highlight-ranges.js"></script>
+<script src="/web/js/reader/selection-text.js"></script>
 <script src="/web/js/reader/anchor.js"></script>
 <script src="/web/js/reader/smart-annotation-anchors.js"></script>
 <script src="/web/js/reader/selection-touch.js"></script>
+<script src="/web/js/reader/media-export.js"></script>
 <script src="/web/js/reader/actions.js"></script>
 <script src="/web/js/reader/figure-crop.js"></script>
 <script src="/web/js/reader/editor.js"></script>
@@ -239,9 +278,14 @@
 <script src="/web/js/reader/notespanel.js"></script>
 <script src="/web/js/reader/notes-markdown.js"></script>
 <script src="/web/js/reader/chat-effort.js"></script>
+<script src="/web/js/reader/chat-answer-styles.js"></script>
 <script src="/web/js/reader/chat-images.js"></script>
 <script src="/web/js/reader/chat-documents.js"></script>
 <script src="/web/js/reader/chat-response.js"></script>
+<script src="/web/js/library/cat-tree.js"></script>
+<script src="/web/js/reader/chat-sources.js"></script>
+<script src="/web/js/reader/chat-references.js"></script>
+<script src="/web/js/reader/chat-composer.js"></script>
 <script src="/web/js/reader/chat.js"></script>
 <script src="/web/js/reader/chat-export.js"></script>
 <script src="/web/js/common/save-export.js"></script>
@@ -268,6 +312,8 @@
 <script src="/web/js/common/settings-qa-cli.js"></script>
 <script src="/web/js/common/settings-translation.js"></script>
 <script src="/web/js/reader/webpage.js"></script>
+<script src="/web/js/reader/interactive-web.js"></script>
+<script src="/web/js/reader/live-selection.js"></script>
 <script src="/web/js/reader/main.js"></script>
 <script src="/web/js/common/task-monitor-runtime.js"></script>
 <script src="/web/js/common/activity-tasks.js"></script>

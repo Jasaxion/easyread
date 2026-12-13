@@ -16,7 +16,7 @@
   }
 
   panel().addEventListener("paste", async event => {
-    if (event.target.id !== inputId || !canAdd()) return;
+    if ((event.target.id !== inputId && !event.target.closest?.("#" + inputId)) || !canAdd()) return;
     const clipboard = event.clipboardData;
     const candidates = Array.from(clipboard?.items || []).filter(item => item.kind === "file").map(item => item.getAsFile()).filter(Boolean);
     // Some browsers expose files only, or leave the clipboard item's MIME empty.

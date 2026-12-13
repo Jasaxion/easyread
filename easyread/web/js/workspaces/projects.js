@@ -25,7 +25,7 @@
       const text = PR.el("div", { class: "ws-project-description" });
       const link = PR.el("a", { href: "/workspaces?" + new URLSearchParams({ project: project.id }), text: project.name });
       const title = PR.el("h2"); title.append(link);
-      text.append(title, PR.el("p", { text: project.description || PR.t("尚无简介") }), PR.el("small", { text: PR.t(project.last_opened === recent(project) ? "最近打开于 {time}" : "创建于 {time}", { time: PR.relTime(recent(project)) }) }));
+      text.append(title, PR.el("p", { text: project.description || PR.t("尚无简介") }), PR.el("small", { text: project.last_opened === recent(project) ? PR.t("最近打开于 {time}", { time: PR.relTime(recent(project)) }) : PR.t("创建于 {time}", { time: PR.relTime(recent(project)) }) }));
       text.append(PR.el("small", { class: "ws-project-target", text: W.servers.label(project) }));
       const actions = PR.el("div", { class: "ws-project-actions" });
       const menu = W.iconButton(PR.t("项目操作"), () => PR.menu(menu, [

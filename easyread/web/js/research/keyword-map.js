@@ -22,7 +22,7 @@
   PR.openKeywordMaps = async function (keywordIds, paperIds) {
     const box = PR.el("dialog", { class: "confirm rw-keyword-map-dialog", "aria-label": PR.t("关键词图谱") },
       '<h2>' + PR.t("关键词图谱") + '</h2><p class="rw-source">' + PR.t("根据已扫描的关键词和论文原文建立关联图，不会调用 AI。选择节点可修改文字或回到原文。") + '</p>' +
-      '<div class="rw-toolbar"><select data-kwm-list aria-label="' + PR.esc(PR.t("已保存图谱")) + '"></select>' +
+      '<div class="rw-toolbar"><select class="input" data-kwm-list aria-label="' + PR.esc(PR.t("已保存图谱")) + '"></select>' +
       '<input data-kwm-name maxlength="200" aria-label="' + PR.esc(PR.t("图谱名称")) + '">' +
       '<button class="btn accent" data-kwm-create>' + PR.t("从所选关键词建立") + '</button>' +
       '<button class="btn line" data-kwm-save>' + PR.t("保存图谱") + '</button>' +

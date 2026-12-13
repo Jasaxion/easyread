@@ -1,4 +1,4 @@
-const { app, BrowserWindow, crashReporter, dialog, Menu, shell, ipcMain, screen } = require("electron");
+const { app, BrowserWindow, WebContentsView, crashReporter, dialog, Menu, shell, ipcMain, screen, session } = require("electron");
 const { execFileSync, spawn } = require("child_process");
 const fs = require("fs");
 const os = require("os");
@@ -12,6 +12,7 @@ const { registerExports } = require("./desktop-exports.cjs");
 const deepLink = require("./deep-link.cjs");
 const desktopTabs = require("./desktop-tabs.cjs");
 const { registerTabWindows } = require("./desktop-tab-windows.cjs");
+const interactiveReader = require("./interactive-reader.cjs");
 const dataDir = require("./data-dir.cjs");
 
 // 窗口缓存等放 %APPDATA%\EasyRead（默认会用 package.json 的 name，叫 easyread-desktop）。
@@ -202,6 +203,11 @@ function trustedWindow(event) {
   }
 }
 
+ipcMain.handle("easyread:window-zoom", (event, percent) => {
+  trustedWindow(event);
+  return desktopTabs.windowZoom(mainWindow, percent);
+});
+
 ipcMain.handle("easyread:pick-folder", async event => {
   trustedWindow(event);
   const result = await dialog.showOpenDialog(mainWindow, { properties: ["openDirectory", "createDirectory"] });
@@ -263,6 +269,7 @@ async function createWindow() {
     icon: path.join(__dirname, "assets", "icon.ico"),
     show: false,
     webPreferences: {
+      zoomFactor: state.zoomFactor,
       contextIsolation: true,
       nodeIntegration: false,
       preload: path.join(__dirname, "preload.cjs"),
@@ -374,6 +381,7 @@ if (!app.requestSingleInstanceLock()) {
   app.whenReady().then(() => {
     tabWindows = registerTabWindows({ BrowserWindow, screen, ipcMain, shell, dialog,
       getMainWindow: () => mainWindow, getBackendUrl: () => backendUrl, trustedWindow, saveWindow, isQuitting: () => quitting });
+    interactiveReader.register({ app, ipcMain, WebContentsView, session, trustedWindow, backendJson, getWindow: () => mainWindow });
     registerExports({ app, ipcMain, dialog, getWindow: () => mainWindow, trustedWindow });
     deepLink.register(app, process);
     registerUpdates({

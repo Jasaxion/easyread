@@ -281,9 +281,10 @@
   PR.canAsk = () => mode === "server" && !PR.pwa?.offline && !PR.pwa?.blocked && S.engine && S.engine !== "none";
 
   /* ---------- 轮询：翻译方追加讨论/译文、后台翻译进度、另一个标签页改了笔记 ---------- */
+  let pollingPaused = false;
   async function poll() {
     const optimized = ipad();
-    if (mode !== "server" || polling || document.hidden || PR.isPageActive?.() === false || (optimized && inputBusy())) return;
+    if (mode !== "server" || polling || pollingPaused || document.hidden || PR.isPageActive?.() === false || (optimized && inputBusy())) return;
     polling = true;
     try { await pollChanges(optimized); }
     catch (error) { if (!outbox.length) syncFailure(error); }
@@ -292,7 +293,7 @@
   async function pollChanges(optimized) {
     if (PR.pwa?.cachedReader && !await reloadToken()) { syncFailure({}); return; }
     const v = await readJSON(base() + "/versions");
-    if (optimized && inputBusy()) return;
+    if (pollingPaused || (optimized && inputBusy())) return;
     const changed = [];
     for (const name of ["paper", "discussion", "layout", "reader", "job", "item"]) if (v[name] && v[name] !== S.versions[name]) changed.push(name);
     if (typeof v.auto_translate_pending === "boolean" && v.auto_translate_pending !== !!S.job.auto_translate_pending && !changed.includes("job")) changed.push("job");
@@ -309,6 +310,7 @@
       staged.push([name, await readJSON(base() + "/part/" + name)]);
     }
     if (optimized) await PR.ipadRuntime.wait();
+    if (pollingPaused) return;
     changed.length = 0;
     for (const [name, d] of staged) {
       if (name === "reader" && (flushing || outbox.length || (d.data?.rev || 0) < (serverReader?.rev || 0))) continue;
@@ -334,6 +336,11 @@
     if (outbox.length) void flush(); else statusIdle();
   }
   PR.poll = poll;
+  PR.setPollingPaused = paused => {
+    if (pollingPaused === paused) return;
+    pollingPaused = paused;
+    if (!paused) void poll();
+  };
   PR.startPolling = function () {
     if (mode !== "server") return;
     setInterval(poll, 2500);

@@ -9,7 +9,7 @@ from .access import Access
 from . import terminal, activity, pwa
 
 PUBLIC = {"/login", "/web/css/access.css", "/web/js/common/access.js", "/web/favicon.svg",
-          "/web/i18n/en.json", "/web/i18n/zh-Hant.json"}  # Static UI dictionaries contain no user data.
+          "/web/i18n/en.json", "/web/i18n/zh-Hant.json", "/web/i18n/ko.json"}  # Static UI dictionaries contain no user data.
 
 
 def same_origin(handler):

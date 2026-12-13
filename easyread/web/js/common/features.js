@@ -12,10 +12,12 @@
     ["ipad_ink", PR.t("iPad 手写优化"), true, PR.t("仅在 iPad Safari 优化笔迹预览与手指拖动；关闭后使用原行为，下次手势生效")],
     ["offline_reading", PR.t("自动保存离线正文"), true, PR.t("保存最近阅读的正文和笔记，不下载原 PDF；可在离线管理中清理")],
     ["research", PR.t("研究"), true, PR.t("阅读页的研究面板、侧栏入口和研究快捷键")],
-    ["chat", PR.t("问 AI"), true, PR.t("阅读页右侧边读边问；段落操作条、选中文字、笔记卡片上的“问 AI”")],
+    ["category_suggestions", PR.t("翻译后建议分类"), false, PR.t("每篇额外调用一次模型，确认建议后才加入分类")],
+    ["chat", PR.t("问 AI"), true, PR.t("在阅读页点「侧栏」→「+」→「问 AI」。也可以从段落、选中文字或笔记卡片提问。")],
     ["edit", PR.t("改译文"), true, PR.t("段落操作条里的“改译文”（也可以双击段落）")],
     ["en", PR.t("展开英文原文"), true, PR.t("段落操作条里的“原文”")],
     ["pages", PR.t("原页面板"), true, PR.t("右上角“原页”，对照 PDF 原页")],
+    ["interactiveWeb", PR.t("交互阅读"), true, PR.t("在桌面阅读器打开在线网页并显示译文")],
     ["retranslate", PR.t("让模型重译一段"), false, PR.t("会花 token，容易误点，默认关；开了之后在段落的“⋯”菜单里")],
     ["autohide_tabs", PR.t("自动隐藏多标签页"), false, PR.t("移出标签列时自动收合，鼠标移至顶部边缘时滑出，提供更开阔的阅读视野")],
   ];

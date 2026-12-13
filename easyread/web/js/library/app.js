@@ -119,9 +119,9 @@
   };
   function apply(d, cached = false) {
     const changed = cached || L.loadStatus !== "ready" ||
-      JSON.stringify([L.items, L.engine, L.engineLabel, L.firstRun, L.version, L.trashCount, L.statuses]) !==
-      JSON.stringify([d.items, d.engine, d.engine_label, d.first_run, d.version, d.trash || 0, d.research_statuses || []]);
-    L.lastData = d;
+      JSON.stringify([L.items, L.projects || [], L.engine, L.engineLabel, L.firstRun, L.version, L.trashCount, L.statuses]) !==
+      JSON.stringify([d.items, d.projects || [], d.engine, d.engine_label, d.first_run, d.version, d.trash || 0, d.research_statuses || []]);
+    L.lastData = d;  // 切换界面语言前存一份，刷新后先拿它画列表，不闪空白（lang-toggle.js）
     L.offline = !!d.offline;
     L.statuses = d.research_statuses || L.statuses || [];
     if (L.updateStatusViews) L.updateStatusViews(L.statuses);
@@ -133,6 +133,7 @@
     L.version = d.version;
     L.trashCount = d.trash || 0;
     L.items = d.items;
+    L.useProjects?.(d.projects || []);
     if (!cached) {
       if (PR.libraryLocationNotice) PR.libraryLocationNotice(d);
       PR.libraryNav.rememberList(d);
@@ -147,7 +148,8 @@
   }
   function schedule() {
     const busy = L.items.some((i) => i.job && ["queued", "running"].includes(i.job.state));
-    pollAfter(busy ? 2500 : 15000);
+    const watched = L.view.startsWith("project-") || (L.tag && L.projects?.some((p) => p.category === L.tag));
+    pollAfter(busy || watched ? 2500 : 15000);
   }
   ["visibilitychange", "easyread:visibility"].forEach(event => document.addEventListener(event, () => {
     clearTimeout(pollT);
@@ -185,7 +187,7 @@
       return '<span class="stat job"><span class="spin"></span>' + PR.esc(PR.formatJobMessage ? PR.formatJobMessage(j) : (j.message || PR.t("处理中"))) + pct + "</span>";
     }
     if (j && j.state === "error") return '<span class="stat err">' + (j.read ? PR.t("整理原文出错") : PR.t("翻译出错")) + "</span>";
-    if (j && j.state === "partial") return '<span class="stat err">' + (j.type === "figure-images" ? PR.esc(j.message || "") : j.read ? PR.t("{n} 页没整理成功", { n: Object.keys(j.failed || {}).length }) : PR.t("{n} 页没译成功", { n: Object.keys(j.failed || {}).length })) + "</span>";
+    if (j && j.state === "partial") return '<span class="stat err">' + (j.type === "figure-images" || j.boundary_failed?.length ? PR.esc(j.message || "") : j.read ? PR.t("{n} 页没整理成功", { n: Object.keys(j.failed || {}).length }) : PR.t("{n} 页没译成功", { n: Object.keys(j.failed || {}).length })) + "</span>";
     const tr = i.done_pages - (i.en_pages || 0);
     if (i.en_pages && !tr) return '<span class="stat">' + PR.t("英文原文") + "</span>";
     if (i.pages && tr < i.pages) return '<span class="stat">' + PR.t("已译 {done}/{total} 页", { done: tr, total: i.pages }) + "</span>";
@@ -196,7 +198,7 @@
     const tt = PR.titles(i), title = tt.main;
     const sub = tt.sub ? '<div class="t2" lang="' + tt.subLang + '">' + PR.titleHtml(tt.sub) + "</div>" : "";
     const bits = [i.authors && PR.esc(i.authors.split(",").slice(0, 3).join(",") + (i.authors.split(",").length > 3 ? PR.t(" 等") : "")), i.year, i.venue || i.arxiv].filter(Boolean);
-    const tags = (i.tags || []).map((t) => '<span class="chip cat" title="' + PR.esc(PR.catTree.label(t)) + '">' + PR.icon("folder", "sm") + PR.esc(PR.catTree.leaf(t)) + "</span>").join("");
+    const tags = (i.tags || []).map((t) => '<span class="chip cat" title="' + PR.esc(t) + '">' + PR.icon(L.catIcon ? L.catIcon(t) : "tag", "sm") + PR.esc(t) + "</span>").join("");
     const thumb = i.thumb ? '<img class="thumb" src="' + PR.esc(i.thumb) + '" alt="" width="52" height="68" loading="lazy" decoding="async" draggable="false">' : '<div class="thumb blank">' + PR.icon("pdf") + "</div>";
     const notes = i.notes + i.highlights ? '<span class="stat">' + PR.icon("note", "sm") + (i.notes + i.highlights) + (i.open_questions ? " · " + PR.t("{n} 问待答", { n: i.open_questions }) : "") + "</span>" : "";
     const prog = i.progress ? '<div class="meter" title="' + PR.t("阅读进度 {p}%", { p: Math.round(i.progress * 100) }) + '"><i style="width:' + Math.round(i.progress * 100) + '%"></i></div>' : "";
@@ -213,11 +215,18 @@
     const list = filtered();
     const view = L.VIEWS.find((v) => v[0] === L.view) || L.VIEWS[0];
     PR.$("#viewTitle").textContent = L.tag ? PR.catTree.label(L.tag) : L.view === "all" ? PR.t("全部论文") : view[1];
-    PR.$("#count").textContent = PR.t("{n} 篇", { n: list.length });
+    const project = L.projects?.find(p => L.tag ? p.category === L.tag : L.view === "project-" + p.id);
+    L.renderProjectOptions?.(project);
+    const scan = project?.scan;
+    const pending = scan?.state === "scanning";
+    PR.$("#count").textContent = !list.length && !L.q && (pending || scan?.state === "error") ? "" : PR.t("{n} 篇", { n: list.length });
     PR.renderBatch && PR.renderBatch(list);
+    L.renderAiActions?.();
     PR.renderStopAll && PR.renderStopAll();
     const status = L.offline ? '<div class="up-status" role="status">' + PR.t("离线文献：仅显示本设备已保存的正文") + '</div>' : L.loadStatus !== "ready" && L.items.length ? '<div class="up-status" role="status">' + loadHtml() + "</div>" : "";
-    PR.$("#list").innerHTML = status + (list.length ? list.map(rowHtml).join("") : emptyHtml());
+    const notice = scan?.state === "error" ? PR.esc(scan.message) : pending ? '<span class="spin"></span> ' + PR.t("正在读取文件…") : "";
+    const projectStatus = notice ? '<div class="' + (list.length ? "up-status" : "empty-state") + '" role="status">' + notice + '</div>' : "";
+    PR.$("#list").innerHTML = status + projectStatus + (list.length ? list.map(rowHtml).join("") : projectStatus ? "" : emptyHtml());
     if (L.selected && !L.byId(L.selected)) L.select(null);
     else PR.renderDetail && PR.renderDetail();
   };
@@ -230,6 +239,7 @@
     if (L.offline && !L.items.length) return '<div class="empty-state">' + PR.t("还没有离线文献。联网打开正文即可自动保存。") + '</div>';
     if (L.view === "archived") return '<div class="empty-state"><div class="big">' + PR.t("封存区是空的") + "</div>" + PR.t("可以将已看完或暂不需要的论文拖曳到左侧「已封存」，或在选单中封存。") + "</div>";
     if (!L.items.length && L.loadStatus !== "ready") return '<div class="empty-state" role="status">' + loadHtml() + "</div>";
+    if (L.view.startsWith("project-") && !L.q) return '<div class="empty-state">' + PR.t("放入关联本机文件夹的 PDF 会自动出现在这里。") + "</div>";
     if (L.items.length) return '<div class="empty-state"><div class="big">' + PR.t("没有符合条件的论文") + "</div>" + PR.t("换个关键词或筛选试试。") + "</div>";
     const ok = L.engineReady;
     return '<div class="welcome">' + PR.logo("hero") + "<h2>" + PR.t("把英文论文，读成舒服的中文") + "</h2>" +
@@ -269,7 +279,15 @@
   };
 
   function restoreReturn() {
+    const requested = new URLSearchParams(location.search).get("project");
+    const project = requested && L.projects?.find(p => p.id === requested || p.workspace === requested);
     const state = PR.libraryNav.restore();
+    if (!state && project) {
+      L.view = project.category ? "all" : "project-" + project.id;
+      L.tag = project.category || null;
+      L.render();
+      return;
+    }
     if (!state) return;
     L.view = L.VIEWS.some((v) => v[0] === state.view) ? state.view : "all";
     L.tag = state.tag && L.cats().includes(state.tag) ? state.tag : null;
@@ -307,18 +325,26 @@
     const r = e.target.closest(".row");
     if (!r) return;
     e.preventDefault();
-    L.select(r.dataset.id);
     PR.rowMenu && PR.rowMenu(r.dataset.id, { x: e.clientX, y: e.clientY });
   });
   PR.$("#q").addEventListener("input", PR.debounce((e) => { L.q = e.target.value; L.render(); }, 120));
   PR.$("#sort").addEventListener("change", (e) => { L.sort = e.target.value; PR.ls.set("easyread-sort", L.sort); L.render(); });
 
   document.addEventListener("keydown", (e) => {
+    if (e.defaultPrevented) return;
+    const menu = PR.$("#ctxmenu.open");
+    if (menu) {
+      if (!e.target.closest("#ctxmenu, input, textarea, [contenteditable]") && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        const shortcut = [...menu.querySelectorAll(".kbd")].find(k => k.textContent.toLowerCase() === e.key.toLowerCase());
+        if (shortcut) { e.preventDefault(); shortcut.closest("button").click(); }
+      }
+      return;
+    }
     if (e.target.closest("input, textarea, select, [contenteditable]")) {
       if (e.key === "Escape") e.target.blur();
       return;
     }
-    if (PR.$(".dialog-backdrop.open, #libraryAsk[open]")) return;
+    if (PR.$(".dialog-backdrop.open, dialog[open], #libraryTypePanel:popover-open")) return;
     const rows = PR.$$(".row");
     const idx = rows.findIndex((r) => r.dataset.id === L.selected);
     if (e.key === "/" || (e.key === "k" && (e.ctrlKey || e.metaKey))) { e.preventDefault(); PR.$("#q").focus(); }

@@ -1,12 +1,12 @@
-/* 界面语言。PR.t 的源词条用简体中文；en / zh-Hant 词典只翻译界面，不转换论文或用户内容。
-   后端按系统语言（或设置里选的）写好 <html lang>，并把对应词典塞进 #pr-i18n。 */
+/* 界面语言。PR.t 的源词条用简体中文；en / zh-Hant / ko 词典只翻译界面，不转换论文或用户内容。
+   后端按系统语言（或设置里选的）写好 <html lang>，不是简体中文时把对应词典塞进 #pr-i18n。 */
 window.PR = window.PR || {};
 (function (PR) {
   "use strict";
 
   let dict = {};
   try { dict = JSON.parse((document.getElementById("pr-i18n") || {}).textContent || "{}"); } catch (e) { dict = {}; }
-  PR.lang = ["en", "zh-Hant"].includes(document.documentElement.lang) ? document.documentElement.lang : "zh";
+  PR.lang = ["en", "zh-Hant", "ko"].includes(document.documentElement.lang) ? document.documentElement.lang : "zh";
   PR.langChoice = document.documentElement.dataset.langChoice || "auto";  // 设置里选的：auto 跟随系统
   PR.target = document.documentElement.dataset.target || "zh";  // 译文语言（论文翻成什么），名字表在 util.js
 

@@ -341,7 +341,7 @@
     if (!tabs.has(id)) return;
     const previous = tabs.get(active);
     if (previous && active !== id) {
-      const win = previous.frame.contentWindow;
+      const win = previous.frame?.contentWindow;
       if (win?.scrollY != null) previous.lastScrollY = win.scrollY;
       const tracked = win?.location?.href && (window.PRTabsSession.target || window.PRTabsSession.reader)(win.location.href, previous.id);
       if (tracked) previous.url = tracked.url;
@@ -379,12 +379,18 @@
       if (tObj.frame) {
         tObj.frame.classList.toggle("inactive", !selected);
         if (selected) tObj.frame.classList.remove("frozen");
-        tObj.frame.setAttribute("aria-hidden", String(!selected));
-        tObj.frame.inert = !selected;
+        const hidden = !selected || tObj.frame.classList.contains("live-covered");
+        tObj.frame.setAttribute("aria-hidden", String(hidden));
+        tObj.frame.inert = hidden;
         window.PRTabsVisibility?.setActive(tObj.frame, selected);
       }
     }
-
+    window.easyreadLiveTabs?.select(id);
+    if (tab.needsSnapshot && tab.frame && !tab.frame.classList.contains("live-covered")) {
+      tab.needsSnapshot = false;
+      const reader = tab.frame.contentWindow?.PR;
+      (reader?.resumeDeferredReader || reader?.resumeWebSnapshot)?.();
+    }
     syncTheme(tab);
     if (tab.checkModal) tab.checkModal();
     else document.body?.classList?.remove("modal-open", "modal-rw-open", "modal-mindmap-dark");
@@ -457,6 +463,7 @@
       if (!(await save(tab))) throw new Error("save failed");
       const ids = [...tabs.keys()], index = ids.indexOf(id);
       if (active === id) select(ids[index - 1] || "library");
+      await window.easyreadLiveTabs?.drop(id);
       tab.observer?.disconnect();
       tab.themeObserver?.disconnect();
       tab.modalObserver?.disconnect();
@@ -513,7 +520,6 @@
       }
     }
   }
-
   /* ---------------- FLIP Drag & Drop and Detach ---------------- */
   let draggedTabId = null;
   let draggedGroupId = null;
@@ -1168,7 +1174,7 @@
   });
 
   /* ---------------- Open & Create Tabs ---------------- */
-  async function open(raw) {
+  async function open(raw, options = {}) {
     let url;
     try { url = new URL(raw, location.origin); } catch (_) { return; }
     if (url.origin !== location.origin) return;
@@ -1198,7 +1204,7 @@
         const target = new URL(response.url);
         const block = url.searchParams.get("block");
         if (block) target.hash = block;
-        return open(target.href);
+        return open(target.href, options);
       } catch (error) {
         notify(error.message);
         return;
@@ -1232,6 +1238,13 @@
       tab.frame.src = url.href;
     }
     select(id);
+    if (options.interactive) {
+      const frame = tabs.get(id)?.frame;
+      if (frame) {
+        frame.dataset.requestInline = "true";
+        frame.contentDocument?.querySelector('[data-web-layout="native"]')?.click();
+      }
+    }
     if (existing && url.hash) {
       const win = tabs.get(id)?.frame?.contentWindow;
       if (win) {
@@ -1258,6 +1271,7 @@
     if (!win) return;
     const doc = win.document;
     window.PRTabsVisibility?.setActive(tab.frame, tab.id === active);
+    win.PR?.setPollingPaused?.(tab.frame.classList.contains("live-covered"));
     const workspaceTarget = window.PRTabsSession.workspace?.(win.location?.href);
     if (tab.id === "library" && workspaceTarget) {
       void open(workspaceTarget.url);
@@ -1563,11 +1577,39 @@
     await open("/");
   };
 
+  function setSnapshotCovered(id, covered) {
+    const tab = tabs.get(id);
+    if (!tab?.frame) return;
+    tab.frame.classList.toggle("live-covered", covered);
+    tab.frame.inert = id !== active || covered;
+    tab.frame.setAttribute("aria-hidden", String(tab.frame.inert));
+    const pr = tab.frame.contentWindow?.PR;
+    pr?.setPollingPaused?.(covered);
+    tab.needsSnapshot = !covered && id !== active;
+    if (!covered && id === active) (pr?.resumeDeferredReader || pr?.resumeWebSnapshot)?.();
+  }
+  async function translateInteractive(id) {
+    const pr = tabs.get(id)?.frame?.contentWindow?.PR;
+    if (!pr?.canAsk?.()) { notify(t("没有可用的翻译模型")); return; }
+    try {
+      const failed = pr.state.job?.state === "partial";
+      if (await pr.startTranslation(id, failed ? { failed: true } : {})) await pr.poll();
+    } catch (error) { notify(error.message); }
+  }
+  async function translateVisible(id, texts) {
+    const pr = tabs.get(id)?.frame?.contentWindow?.PR;
+    if (!pr?.canAsk?.()) throw new Error(t("没有可用的翻译模型"));
+    return pr.api("/api/p/" + id + "/translate-visible", { method: "POST", body: { texts } });
+  }
+
   window.easyreadTabs = {
     open,
     select,
     close,
     closeSelectedTabs,
+    translateInteractive,
+    translateVisible,
+    setSnapshotCovered,
     saveAll: () => Promise.all([...tabs.values()].map(save)),
     keyboard,
     reorderTabs,
@@ -1585,7 +1627,6 @@
     setAutoHide,
     getAutoHide: () => isAutoHide,
   };
-
   window.easyreadDesktop?.onBeforeQuit(() => window.easyreadTabs.saveAll());
 
   window.addEventListener?.("storage", (e) => {

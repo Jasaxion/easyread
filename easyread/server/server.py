@@ -19,7 +19,7 @@ from ..app import cli_models, config, i18n, open_link, prefs, updates
 from ..engines import detect, engines, usage
 from ..translate import langs
 from ..library import citations, trash
-from . import settings_api, library_api, jobs_api, paper_api, research_api, wsock, network, access_routes, qa_cli_api
+from . import citation_import, settings_api, library_api, jobs_api, paper_api, research_api, wsock, network, access_routes, qa_cli_api
 from .access import Access
 from . import public_routes, pwa, static_files, import_routes, workspaces_api, tabs_mode
 from .import_flow import finish_import
@@ -28,6 +28,7 @@ from .terminal import Terminals
 from .babeldoc_api import BabelDocJobs
 from ..app.log import log, tail
 from ..bulk import api as bulk_api
+from ..bulk.folder_watch import FolderWatch
 from .jobs import Jobs
 from .task_notices import Notices
 from ..library.library import Library, sha256_bytes
@@ -62,6 +63,7 @@ class App:
         self.workspaces = None  # Independent projects initialize lazily.
         research_api.recover(self)
         self.import_tasks = None  # Started lazily for browser URL imports.
+        self.folder_watch = FolderWatch(self)
         self.presence = None  # presence.Presence，serve() 里设
 
 
@@ -127,7 +129,8 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(200)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(body)))
-        self.send_header("Content-Disposition", f"attachment; filename=\"export.html\"; filename*=UTF-8''{quote(filename)}")
+        fallback = f"export{Path(filename).suffix or '.html'}"
+        self.send_header("Content-Disposition", f"attachment; filename=\"{fallback}\"; filename*=UTF-8''{quote(filename)}")
         self.send_header("Cache-Control", "no-store")
         self.end_headers()
         self.wfile.write(body)
@@ -142,8 +145,8 @@ class Handler(BaseHTTPRequestHandler):
             raise ValueError(tr("文件太大"))
         return self.rfile.read(n) if n else b""
 
-    def _import_result(self, ws, fresh, translate_after, scope, read=False, model="", target="", translation_extra="", citation=None):
-        return self._json(200, finish_import(self.app, ws, fresh, translate_after, scope, read, model, target, translation_extra, citation))
+    def _import_result(self, ws, fresh, translate_after, scope, read=False, model="", target="", translation_extra="", citation=None, category="", interactive=False):
+        return self._json(200, finish_import(self.app, ws, fresh, translate_after, scope, read, model, target, translation_extra, citation, category=category, interactive=interactive))
 
     # ---------- GET ----------
     def do_HEAD(self):
@@ -209,8 +212,14 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(200, {"config": config.public(config.load()), "presets": config.PRESETS, "groups": config.PRESET_GROUPS})
         if path == "/api/engines":
             cfg = config.load()
-            found = detect.detect(cfg, fresh=parse_qs(url.query).get("fresh") == ["1"])
-            return self._json(200, {"found": found, "sources": detect.cli_sources(found), "ready": detect.ready(cfg, found), "engine": cfg.get("engine"), "models": cli_models.listing()})
+            query = parse_qs(url.query)
+            fresh = query.get("fresh") == ["1"]
+            found = detect.detect(cfg, fresh=fresh)
+            options = cfg["codex"] if fresh or query.get("catalog") == ["1"] else None
+            return self._json(200, {"found": found, "sources": detect.cli_sources(found), "ready": detect.ready(cfg, found), "engine": cfg.get("engine"), "models": cli_models.listing(options, fresh)})
+        if path == "/api/fonts":
+            from ..app import fonts
+            return self._json(200, {"fonts": fonts.list_families(fresh=parse_qs(url.query).get("fresh") == ["1"])})
         if path == "/api/prefs":
             return self._json(200, prefs.load())
         if path == "/api/chat/models":
@@ -276,13 +285,21 @@ class Handler(BaseHTTPRequestHandler):
                                         "figure_images_enabled": (cfg.get("figure_images") or {}).get("enabled") is True})
             if action == "chat":
                 return self._json(200, {"threads": chat_store.threads(ws), **chat_models.listing(config.load()), "limits": usage.latest()})
+            if action == "answer-templates":
+                meta = (ws.load("paper") or {}).get("meta")
+                return self._json(200, {key: answer_styles.builtin_prompt(key, meta) for key in answer_styles.VALUES})
             if action == "log":
                 return self._json(200, {"text": tail(ws.root / "job.log", 300)})
             if action == "export":
                 if app.location.status != "idle":
                     raise app.location._error()
+                qs = parse_qs(url.query)
+                if qs.get("format") == ["epub"]:
+                    from ..export.epub import build_epub
+                    out = build_epub(ws)
+                    return self._download(out.read_bytes(), out.name, "application/epub+zip")
                 from ..export.build import build
-                out = build(ws, mobile=parse_qs(url.query).get("mobile") == ["1"])
+                out = build(ws, mobile=qs.get("mobile") == ["1"])
                 return self._download(out.read_bytes(), out.name, "text/html; charset=utf-8")
             if action == "part" and len(parts) > 5 and parts[5] in ("paper", "discussion", "reader", "layout", "job", "item"):
                 version = ws.versions()[parts[5]]
@@ -392,12 +409,15 @@ class Handler(BaseHTTPRequestHandler):
                 raise ValueError("这篇文献正在生成 PDF，不能重复上传")
             ws, fresh = lib.create_from_pdf(data, q.get("name", "paper.pdf"), keep_filename=q.get("keep_filename") == "1")
             return self._import_result(ws, fresh, q.get("translate", "1") == "1", q.get("scope"),
-                                       read=q.get("read") == "1", model=q.get("model", ""), target=q.get("target", ""), translation_extra=q.get("translation_extra", ""))
+                                       read=q.get("read") == "1", model=q.get("model", ""), target=q.get("target", ""),
+                                       translation_extra=q.get("translation_extra", ""), category=q.get("category", "") if q.get("babeldoc") != "1" else "")
         if path in ("/api/import-url", "/api/import-arxiv"):
             body = json.loads(self._body() or b"{}")
-            ws, fresh = lib.import_reference(body.get("ref", ""), body.get("kind", "auto"))
+            kind = body.get("kind", "auto")
+            ws, fresh = lib.import_reference(body.get("ref", ""), kind)
             return self._import_result(ws, fresh, bool(body.get("translate", True)), body.get("scope"),
-                                       read=bool(body.get("read")), model=str(body.get("model") or ""), target=str(body.get("target") or ""), translation_extra=body.get("translation_extra", ""))
+                                       read=bool(body.get("read")), model=str(body.get("model") or ""), target=str(body.get("target") or ""),
+                                       translation_extra=body.get("translation_extra", ""), category=str(body.get("category") or ""), interactive=kind == "interactive")
         if path in settings_api.POST:  # 设置页：保存配置、模型名单、试一下、取模型列表
             return self._json(200, settings_api.POST[path](json.loads(self._body() or b"{}")))
         if path == "/api/prefs":
@@ -423,15 +443,7 @@ class Handler(BaseHTTPRequestHandler):
                 status, result = whiteboard.update(ws, body)
                 return self._json(status, result)
             if parts[4] in ("citation-import", "citation-import-pdf"):
-                if parts[4] == "citation-import":
-                    body = json.loads(self._body() or b"{}")
-                    data, name, meta = lib.fetch(body.get("ref", ""))
-                    ref_id, fingerprint = str(body.get("ref_id", "")), str(body.get("fingerprint", ""))
-                else:
-                    data, name, meta = self._body(), q.get("name", "paper.pdf"), None
-                    ref_id, fingerprint = q.get("ref_id", ""), q.get("fingerprint", "")
-                imported, fresh = lib.create_from_pdf(data, name, meta)
-                return self._import_result(imported, fresh, False, None, citation=(ws, ref_id, fingerprint))
+                return citation_import.handle(self, ws, parts[4], q)
             body = json.loads(self._body() or b"{}")
             if parts[4] == "babeldoc" and len(parts) == 5:
                 return self._json(200, app.babeldoc.start(ws, model=str(body.get("model") or ""),

@@ -2,7 +2,7 @@
 .research-v2-head button { width:30px; height:30px; border-radius:7px; color:var(--ink-3); font-size:22px; }
 .research-v2-body { overflow:auto; padding:15px; display:flex; flex-direction:column; gap:10px; }
 .research-v2-body label { display:flex; flex-direction:column; gap:5px; color:var(--ink-3); font-size:12px; }
-.research-v2-body input[type="date"], .research-v2-body select { min-height:34px; border:1px solid var(--rule); border-radius:7px; background:var(--bg); color:var(--ink); padding:5px 8px; }
+.research-v2-body input[type="date"], .research-v2-body select { min-height:34px; border:1px solid var(--rule); border-radius:7px; background-color:var(--bg); color:var(--ink); padding:5px 28px 5px 8px; }
 .research-v2-body .rp-current { font:600 15px/1.45 var(--serif-zh); color:var(--ink); }
 .research-v2-body .rp-grid { display:grid; grid-template-columns:1fr 1fr; gap:8px; }
 .research-v2-body .rp-rem, .research-v2-body .rp-cat { display:flex; flex-direction:row; align-items:center; gap:7px; color:var(--ink-2); }

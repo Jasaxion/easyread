@@ -4,7 +4,7 @@ from __future__ import annotations
 import copy
 from urllib.parse import urlsplit
 
-from ..chat import chat_models
+from ..chat import answer_styles, chat_models
 from ..app import config, proxy
 from ..app.api_keys import resolve, saved_keys
 from ..engines import engines, openai_api
@@ -21,6 +21,7 @@ def save_config(patch: dict) -> dict:
         raise ValueError("Use /api/chat/cli/<engine> to change Q&A capabilities")
     if "system_proxy" in patch:
         raise ValueError("Use /api/system-proxy to change global proxies")
+    patch.pop("answer_prompts", None)  # Template changes use their own endpoint.
     patch.pop("translation_prompt_default", None)
     patch.pop("translation_prompt_effective", None)
     patch.pop("translation_extra", None)  # Task-only instructions must never become global.
@@ -63,6 +64,33 @@ def save_config(patch: dict) -> dict:
             raise ValueError("figure_images.timeout must be a positive integer")
         patch["figure_images"] = config.with_key(options, "figure_images")
     return {"config": config.public(config.save(patch))}
+
+
+def save_answer_template(body: dict) -> dict:
+    action = body.get("action", "create")
+    key = body.get("id")
+    if action not in ("create", "update", "delete") or not answer_styles.custom_id(key):
+        raise ValueError(tr("无效的回答方式"))
+    row = None if action == "delete" else answer_styles.validate_prompts({"templates": [body]})["templates"][0]
+    with config.write_lock:
+        saved = config.load()["answer_prompts"]
+        entries = {t["id"]: t for t in saved["templates"]}
+        existing = entries.get(key)
+        if existing == row:
+            return saved
+        if (action == "create" and existing is not None) or (action == "update" and existing is None):
+            raise ValueError(tr("模板已变更，请重新打开模板管理"))
+        if action != "create" and "previous" in body and body["previous"] != existing:
+            raise ValueError(tr("模板已变更，请重新打开模板管理"))
+        if action == "delete":
+            del entries[key]
+            if saved["default"] == key:
+                saved["default"] = answer_styles.DEFAULT
+        else:
+            entries[key] = row
+        saved["templates"] = list(entries.values())
+        config.save({"answer_prompts": saved})
+        return saved
 
 
 def save_chat_models(body: dict) -> dict:
@@ -146,4 +174,5 @@ def test_system_proxy(body: dict) -> dict:
 
 POST = {"/api/system-proxy": save_system_proxy, "/api/system-proxy/test": test_system_proxy,
         "/api/config": save_config, "/api/chat/models": save_chat_models,
+        "/api/chat/templates": save_answer_template,
         "/api/config/test": test_engine, "/api/models/list": list_models}

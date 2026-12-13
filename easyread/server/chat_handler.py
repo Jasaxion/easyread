@@ -1,8 +1,10 @@
 """HTTP streaming for the reader chat, including attachment lifecycle."""
 import json
 import threading
-from contextlib import contextmanager
-from ..chat import answer_styles, chat, chat_models, chat_store, documents
+from contextlib import contextmanager, nullcontext
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from ..chat import answer_styles, chat, chat_models, chat_store, documents, library_search
 from ..app import config
 from ..app.i18n import tr
 from ..app.log import log
@@ -48,6 +50,17 @@ def _handle(self, ws, body: dict, activity):
     style = answer_styles.parse(body.get("answer_style", (thread or {}).get("answer_style")))
     cfg = config.load()
     chat_models.require_qa_model(cfg, body.get("model"))
+    settings = cfg.get("answer_prompts", {})
+    if not thread and "answer_style" not in body:
+        style = settings.get("default", answer_styles.DEFAULT)
+    template = next((item for item in settings.get("templates", []) if item["id"] == style), None)
+    if answer_styles.custom_id(style) and template is None:
+        if "answer_style" in body:
+            raise ValueError(tr("该提示词已删除，请重新选择回答方式"))
+        style = answer_styles.DEFAULT
+    context_scope = body.get("context_scope", "paper")
+    if context_scope not in ("paper", "selection"):
+        raise ValueError("Invalid paper context scope")
     ecfg, m = chat_models.engine_cfg(cfg, body.get("model"))
     from ..chat import chat_options
     options = chat_options.apply(ecfg, body.get("chat_options"))
@@ -60,16 +73,20 @@ def _handle(self, ws, body: dict, activity):
     user = {"content": text, "anchor": body.get("anchor") or first.get("anchor"), "quote": (body.get("quote") or first.get("quote") or "")[:1000],
             "note": body.get("note"), "refs": refs, "answer_style": style, "chat_options": options, "images": images}
     user["documents"] = documents.extract(body.get("documents"))
+    if template:
+        user["answer_style_name"] = template["name"]
     past = (thread or {}).get("messages", [])
     convo = [{"role": x["role"], "content": x["content"]} for x in past] + [{"role": "user", "content": text}]
-    prompt_text = chat.prompt(ws, convo, user["anchor"], user["quote"], ecfg["engine"], refs,
-                              answer_style=style, context_scope=body.get("context_scope", "paper"))
-    prompt_text += documents.context((past + [user])[-chat.HISTORY:])
+    scope = body.get("library_scope")
+    if scope is not None:
+        user["library_scope"] = scope
     images = chat.receive_images(ws, body.get("images"), ecfg)
     user["images"] = images
     cancel = threading.Event()
     write_lock = threading.Lock()
     committed = False
+    sources = None
+    missing = []
     pieces: list[str] = []
     meter = usage.Meter(ecfg["engine"])
 
@@ -86,6 +103,7 @@ def _handle(self, ws, body: dict, activity):
         self.send_header("Connection", "close")
         self.end_headers()
         send({"model": model, "thread": tid, "answer_style": style,
+              **({"answer_style_name": template["name"]} if template else {}),
               "documents": [{k: f[k] for k in ("name", "truncated")} for f in user["documents"]]})
         def seen(actual):
             nonlocal model
@@ -97,13 +115,32 @@ def _handle(self, ws, body: dict, activity):
             send({"model": model})
         attachments = chat.image_paths(ws, past + [user])
         image_options = {"images": attachments} if attachments else {}
-        with _keepalive(send, cancel):
-            for piece in chat.stream(ecfg, prompt_text, ws.root, cancel, seen, meter, qa=True, **image_options):
-                pieces.append(piece)
-                send({"t": piece})
+        with _keepalive(send, cancel), (TemporaryDirectory(prefix="easyread-chat-") if scope is not None else nullcontext(ws.root)) as directory:
+            cwd = Path(directory)
+            evidence = None
+            if scope is not None:
+                lean_ecfg = engines.for_translation(ecfg)
+                query = "\n".join([text] + [r["quote"] for r in refs if r["quote"]])
+                found = library_search.retrieve(self.app.lib, self.app.lib.passage_index, scope, query, lean_ecfg, cwd, meter, cancel)
+                sources = found["sources"]
+                missing = found["missing"]
+                send({"sources": sources, "missing": missing})
+                evidence = library_search.evidence_prompt(found)
+            prompt_text = chat.prompt(ws, convo, user["anchor"], user["quote"], ecfg["engine"], refs,
+                                      answer_style=style, context_scope=context_scope, evidence=evidence,
+                                      custom_prompt=template["prompt"] if template else "")
+            prompt_text += documents.context((past + [user])[-chat.HISTORY:])
+            if scope is not None and not sources and not (refs or attachments or user["documents"]):
+                pieces.append(tr("没有找到相关段落"))
+                send({"t": pieces[-1]})
+            else:
+                for piece in chat.stream(ecfg, prompt_text, cwd, cancel, seen, meter,
+                                         qa=(scope is None), library_scope=(scope is not None), **image_options):
+                    pieces.append(piece)
+                    send({"t": piece})
         if cancel.is_set():
             raise engines.Cancelled()
-        msg = chat_store.append(ws, tid, user, "".join(pieces), m["id"], model, meter.snapshot())
+        msg = chat_store.append(ws, tid, user, "".join(pieces), m["id"], model, meter.snapshot(), sources=sources, missing=missing)
         committed = True
         activity.finish("completed")
         send({"done": True, "id": msg["id"], "usage": msg.get("usage")})
@@ -113,7 +150,8 @@ def _handle(self, ws, body: dict, activity):
         if not committed:
             activity.finish("cancelled")
         if pieces and disconnected and not committed:
-            chat_store.append(ws, tid, {**user, "note": None}, "".join(pieces) + "\n\n" + tr("（已停止）"), m["id"], model, meter.snapshot())
+            chat_store.append(ws, tid, {**user, "note": None}, "".join(pieces) + "\n\n" + tr("（已停止）"),
+                              m["id"], model, meter.snapshot(), sources=sources, missing=missing)
     except Exception as e:  # noqa: BLE001
         activity.finish("failed")
         log.exception("对话出错 %s", ws.id)

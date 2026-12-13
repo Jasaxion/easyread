@@ -136,7 +136,8 @@ class PaperScheduling:
 
     def enqueue(self, ws: Workspace, pages: list[int] | None = None, translate_after: bool = True, scope: str | None = None,
                 read: bool = False, model: str = "", confirmed: bool = False, target: str = "", cap_check: bool = False,
-                translation_extra: str = "", public_import: bool = False, allow_auto_translate: bool = False):
+                translation_extra: str = "", public_import: bool = False, allow_auto_translate: bool = False,
+                sentence_pages=()):
         """pages=None：按 scope（all / body / range:A-B / first:N）翻译还没译的页。
         read：只读原文，用模型把页整理成段落、公式、表格，不翻译；之后再翻译时就地补中文。
         model：用“问 AI”名单里的哪个模型（导入时选的）；空着用设置里的翻译引擎。
@@ -155,7 +156,8 @@ class PaperScheduling:
             job.update(type="read" if read and translate_after else "translate" if translate_after else "prepare",
                        state="queued", message=tr("排队中"), pages=pages, scope=scope or "all", translate=translate_after, read=read, model=model or "",
                        confirmed=confirmed is True, target=target, cap_check=cap_check is True, translation_extra=translation_extra,
-                       done=0, total=0, error="", failed={}, updated=now_iso(), usage={}, public_import=public,
+                       done=0, total=0, error="", failed={}, boundary_failed=[], sentence_pages=list(sentence_pages),
+                       updated=now_iso(), usage={}, public_import=public,
                        allow_auto_translate=allow_auto_translate is True, cancel_requested=False)
             job["phase"] = "prepare" if reserve else phase_for(ws, job, recovering=True)
             if reserve:
