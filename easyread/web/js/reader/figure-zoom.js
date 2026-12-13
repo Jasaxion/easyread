@@ -58,8 +58,8 @@
     pin.className = "btn sm"; pin.textContent = PR.t("在侧栏打开");
     dialog.querySelector('[data-zoom="close"]').before(pin);
     pin.addEventListener("click", () => {
-      const ref = origin?.closest("[data-media-block], .blk-figure");
-      if (ref) { dialog.close(); PR.pinDockFigure(ref.dataset.mediaBlock || ref.dataset.id); }
+      const ref = origin?.closest?.("[data-media-block], .blk-figure, [data-easyread-block]");
+      if (ref) { dialog.close(); PR.pinDockFigure(ref.dataset.mediaBlock || ref.dataset.id || ref.dataset.easyreadBlock); }
     });
     image = dialog.querySelector("img");
     viewport = dialog.querySelector(".figure-viewer-scroll");
@@ -130,6 +130,7 @@
     dialog.showModal();
     if (image.complete && image.naturalWidth) applyInitialView();
   }
+  PR.openFigureZoom = open;
   function prepare() {
     document.querySelectorAll("#paper .blk-figure, #paper .blk-table").forEach(block => {
       const data = PR.blockById?.[block.dataset.id];
