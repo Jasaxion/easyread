@@ -20,7 +20,14 @@
       return !id || id === key ? { id: key, url: url.href } : null;
     } catch (_) { return null; }
   }
-  const target = (raw, id) => reader(raw, id) || workspace(raw, id);
+  function qireader(raw, id) {
+    try {
+      const url = new URL(raw, location.origin);
+      if (url.origin !== location.origin || !["/qireader", "/web/qireader.html"].includes(url.pathname)) return null;
+      return !id || id === "qireader" ? { id: "qireader", url: url.href } : null;
+    } catch (_) { return null; }
+  }
+  const target = (raw, id) => reader(raw, id) || workspace(raw, id) || qireader(raw, id);
   function library(raw) {
     try {
       const url = new URL(raw, location.origin);
@@ -49,5 +56,5 @@
   function save(data, token = "") {
     try { sessionStorage.setItem(storageKey(token), JSON.stringify(clean(data))); } catch (_) { /* Reading still works with storage disabled. */ }
   }
-  global.PRTabsSession = { reader, workspace, target, library, clean, load, save };
+  global.PRTabsSession = { reader, workspace, qireader, target, library, clean, load, save };
 })(window);

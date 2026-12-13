@@ -9,7 +9,7 @@ def get(handler, path):
     if handler.headers.get('Sec-Fetch-Dest') != 'document':
         return False
     reader = re.fullmatch(r'/read/(?!library$)[A-Za-z0-9_-]+', path)
-    workspace = path in ('/workspaces', '/web/workspaces.html')
+    workspace = path in ('/workspaces', '/web/workspaces.html', '/qireader', '/web/qireader.html')
     if path not in ('/', '/index.html') and not reader and not workspace:
         return False
     stored = prefs.load()

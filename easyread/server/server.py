@@ -21,7 +21,7 @@ from ..translate import langs
 from ..library import citations, trash
 from . import citation_import, settings_api, library_api, jobs_api, paper_api, research_api, wsock, network, access_routes, qa_cli_api
 from .access import Access
-from . import public_routes, pwa, static_files, import_routes, workspaces_api, tabs_mode
+from . import public_routes, pwa, static_files, import_routes, workspaces_api, tabs_mode, qireader_api
 from .import_flow import finish_import
 from .public_api import PublicAPI
 from .terminal import Terminals
@@ -174,7 +174,7 @@ class Handler(BaseHTTPRequestHandler):
         url = urlparse(self.path)
         path = unquote(url.path)
         app, lib = self.app, self.app.lib
-        if pwa.get(self, path) or access_routes.get(self, path) or import_routes.get(self, path) or qa_cli_api.handle(self) or tabs_mode.get(self, path) or workspaces_api.handle(self):
+        if pwa.get(self, path) or access_routes.get(self, path) or import_routes.get(self, path) or qa_cli_api.handle(self) or tabs_mode.get(self, path) or qireader_api.get(self, path, parse_qs(url.query)) or workspaces_api.handle(self):
             return
         research = research_api.get(app, path + ("?" + url.query if url.query else ""))
         if research is not None:
@@ -380,7 +380,7 @@ class Handler(BaseHTTPRequestHandler):
         q = {k: v[0] for k, v in parse_qs(url.query).items()}
         app, lib = self.app, self.app.lib
 
-        if access_routes.post(self, path) or import_routes.post(self, path) or qa_cli_api.handle(self) or workspaces_api.handle(self):
+        if access_routes.post(self, path) or import_routes.post(self, path) or qa_cli_api.handle(self) or qireader_api.post(self, path) or workspaces_api.handle(self):
             return
         if research_api.matches(path):
             result = research_api.post(app, path, q, self._body())

@@ -1,0 +1,293 @@
+const { test } = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const vm = require("node:vm");
+
+const root = path.join(__dirname, "../..");
+const read = (file) => fs.readFileSync(path.join(root, "easyread/web", file), "utf8");
+
+test("qireader.html loads real EasyRead assets in dependency order and library.html links to /qireader", () => {
+  const html = read("qireader.html");
+  for (const match of html.matchAll(/(?:src|href)="(\/web\/[^"?#]+)"/g)) {
+    assert.ok(fs.existsSync(path.join(root, "easyread", match[1])), `missing asset: ${match[1]}`);
+  }
+  assert.ok(!html.includes("PaperRead"));
+  assert.ok(!html.includes("paperread-mark.png"));
+  const deps = [
+    "common/i18n.js",
+    "common/util.js",
+    "common/confirm.js",
+    "common/tabs-mode.js",
+    "common/theme.js",
+    "common/lang-toggle.js",
+    "qireader/app.js",
+  ];
+  for (let i = 1; i < deps.length; i++) {
+    assert.ok(html.indexOf(deps[i - 1]) < html.indexOf(deps[i]), `${deps[i - 1]} must precede ${deps[i]}`);
+  }
+  assert.ok(read("library.html").includes('href="/qireader"'));
+});
+
+test("PRTabsSession.qireader accepts local /qireader routes and rejects untrusted origins", () => {
+  const code = read("js/common/tabs-session.js");
+  const storage = new Map();
+  const sandbox = {
+    window: {},
+    location: { origin: "http://localhost:8765" },
+    URL,
+    sessionStorage: {
+      getItem: (k) => storage.get(k) || null,
+      setItem: (k, v) => storage.set(k, v),
+    },
+  };
+  vm.runInNewContext(code, sandbox);
+  const sess = sandbox.window.PRTabsSession;
+  const r1 = sess.qireader("/qireader");
+  assert.equal(r1.id, "qireader");
+  assert.equal(r1.url, "http://localhost:8765/qireader");
+  const r2 = sess.qireader("/web/qireader.html");
+  assert.equal(r2.id, "qireader");
+  assert.equal(r2.url, "http://localhost:8765/web/qireader.html");
+  assert.equal(sess.qireader("https://evil.example/qireader"), null);
+
+  const cleaned = sess.clean({
+    tabs: [
+      { id: "qireader", url: "/qireader", title: "QiReader" },
+      { id: "bad", url: "https://evil.example/qireader", title: "Bad" },
+    ],
+    active: "qireader",
+    libraryUrl: "/",
+  });
+  assert.equal(cleaned.tabs.length, 1);
+  assert.equal(cleaned.tabs[0].id, "qireader");
+  assert.equal(cleaned.active, "qireader");
+});
+
+test("qireader/app.js handles login mode switch, feed rendering, entry auto-read, full-text and save-to-library", async () => {
+  class MockEl {
+    constructor(tag = "div", id = "") {
+      this.tagName = tag.toUpperCase();
+      this.id = id;
+      this.hidden = false;
+      this.disabled = false;
+      this.value = "";
+      this.checked = true;
+      this.href = "#";
+      this.src = "";
+      this.alt = "";
+      this.scrollTop = 0;
+      this.dataset = {};
+      this.attributes = new Map();
+      this.listeners = new Map();
+      this.children = [];
+      this._text = "";
+      this._html = "";
+      this._classes = new Set();
+      this.style = {
+        props: {},
+        setProperty: (k, v) => { this.style.props[k] = v; },
+      };
+      this.classList = {
+        add: (c) => this._classes.add(c),
+        remove: (c) => this._classes.delete(c),
+        toggle: (c, v) => (v === undefined ? (this._classes.has(c) ? (this._classes.delete(c), false) : (this._classes.add(c), true)) : (v ? this._classes.add(c) : this._classes.delete(c), Boolean(v))),
+        contains: (c) => this._classes.has(c),
+      };
+    }
+    get textContent() { return this._text; }
+    set textContent(v) { this._text = String(v); }
+    get innerHTML() { return this._html; }
+    set innerHTML(v) { this._html = String(v); if (!v) this.children = []; }
+    get childNodes() { return this.children; }
+    set className(v) { this._classes = new Set(String(v || "").split(/\s+/).filter(Boolean)); }
+    get className() { return [...this._classes].join(" "); }
+    setAttribute(k, v) { this.attributes.set(k, String(v)); }
+    getAttribute(k) { return this.attributes.get(k); }
+    addEventListener(ev, fn) {
+      if (!this.listeners.has(ev)) this.listeners.set(ev, []);
+      this.listeners.get(ev).push(fn);
+    }
+    append(...nodes) {
+      for (const n of nodes) {
+        if (n && n.isFragment) this.children.push(...n.children);
+        else if (n) this.children.push(n);
+      }
+    }
+    contains(target) { return target === this || this.children.includes(target); }
+  }
+
+  const ids = [
+    "qrAlert", "qrLoadingView", "qrAuthView", "qrWorkspaceView", "qrAccountChip", "qrNavToggle",
+    "qrHostSelect", "qrAuthError", "qrLoginForm", "qrLoginSubmit", "qrEmailInput", "qrPasswordInput",
+    "qrCodeInput", "qrCookieInput", "qrUserName", "qrUserHost", "qrAllBtn", "qrAllCount",
+    "qrReadLaterBtn", "qrFeedFilter", "qrFeedsTree", "qrStreamTitle", "qrStreamMeta", "qrOrderBtn",
+    "qrRefreshStreamBtn", "qrRefreshFeedsBtn", "qrMarkAllReadBtn", "qrEntryFilter", "qrEntryList",
+    "qrLoadMoreWrap", "qrLoadMoreBtn", "qrLogoutBtn", "qrReaderBar", "qrReaderEmpty", "qrArticleView",
+    "qrReaderScroll", "qrArticleFeed", "qrArticleAuthor", "qrArticleTime", "qrArticleTitle",
+    "qrArticleAttachments", "qrArticleBody", "qrArticleSavedPill", "qrArticleFullTextPill",
+    "qrReadToggleBtn", "qrReadLaterToggleBtn", "qrFullTextBtn", "qrSaveBtn", "qrSaveTranslateBtn",
+    "qrOpenSavedLink", "qrFootSaveBtn", "qrFootTranslateBtn", "qrFootOpenLink", "qrOriginalLink",
+    "qrZenBtn", "qrPrevBtn", "qrNextBtn", "qrDrawerBackdrop", "qrTypeBtn", "qrTypePopover",
+    "qrFontSize", "qrFontSizeVal", "qrLineHeight", "qrLineHeightVal", "qrAutoRead",
+    "qrImageLightbox", "qrLightboxImg",
+  ];
+  const byId = new Map(ids.map((id) => [id, new MockEl("div", id)]));
+  const authTabs = ["password", "code", "cookie"].map((m) => {
+    const b = new MockEl("button");
+    b.dataset.authMode = m;
+    return b;
+  });
+  const authPanels = ["password", "code", "cookie"].map((m) => {
+    const p = new MockEl("div");
+    p.dataset.panel = m;
+    p.hidden = m !== "password";
+    return p;
+  });
+  const filterBtns = ["unread", "all"].map((f) => {
+    const b = new MockEl("button");
+    b.dataset.filter = f;
+    return b;
+  });
+
+  const apiCalls = [];
+  const toasts = [];
+  const lsStore = new Map();
+  const PR = {
+    t: (s, vars) => (vars ? s.replace(/\{(\w+)\}/g, (_, k) => String(vars[k])) : s),
+    esc: (s) => String(s || ""),
+    icon: () => "<svg/>",
+    relTime: () => "刚刚",
+    shortTime: () => "10月12日 12:00",
+    $: (sel) => (sel.startsWith("#") ? byId.get(sel.slice(1)) || null : null),
+    $$: (sel) => {
+      if (sel === ".qr-auth-tabs .qr-tab") return authTabs;
+      if (sel === ".qr-auth-panel") return authPanels;
+      if (sel === "#qrFilterSeg button") return filterBtns;
+      return [];
+    },
+    el: (tag, attrs) => {
+      const e = new MockEl(tag);
+      if (attrs) {
+        for (const [k, v] of Object.entries(attrs)) {
+          if (k === "class") e.className = v;
+          else if (k === "text") e.textContent = v;
+          else if (k.startsWith("on")) e.addEventListener(k.slice(2), v);
+          else e.setAttribute(k, v);
+        }
+      }
+      return e;
+    },
+    ls: {
+      get: (k, d) => (lsStore.has(k) ? lsStore.get(k) : d),
+      set: (k, v) => lsStore.set(k, v),
+    },
+    toast: (msg, action) => toasts.push({ msg, action }),
+    navigateWorkspace: () => {},
+    api: async (url, opts = {}) => {
+      apiCalls.push({ url, method: opts.method || "GET", body: opts.body });
+      if (url === "/api/qireader/status") {
+        return { connected: true, host: "https://www.qireader.com.cn", token: "tok1" };
+      }
+      if (url === "/api/qireader/bootstrap") {
+        return {
+          connected: true,
+          token: "tok1",
+          host: "https://www.qireader.com.cn",
+          user: { id: "u1", name: "Shaoxiong" },
+          allCategoryId: "c_all",
+          allStreamId: "category-c_all",
+          readLaterTagId: "t_rl",
+          readLaterStreamId: "tag-t_rl",
+          totalUnread: 1,
+          folders: [{
+            id: "f1",
+            label: "AI",
+            streamId: "category-f1",
+            unreadCount: 1,
+            subscriptions: [{ id: "s1", title: "DeepMind Blog", streamId: "subscription-s1", unreadCount: 1 }],
+          }],
+          uncategorized: [],
+          subscriptions: [{ id: "s1", title: "DeepMind Blog", streamId: "subscription-s1", unreadCount: 1 }],
+          tags: [],
+        };
+      }
+      if (url.startsWith("/api/qireader/stream?")) {
+        return {
+          id: "category-c_all",
+          end: true,
+          entries: [{
+            id: "e1",
+            title: "Understanding Agents",
+            summary: "Summary text",
+            url: "https://deepmind.google/agents",
+            author: "Team",
+            publishedAt: "2026-10-12T00:00:00Z",
+            timestamp: "1760227200000",
+            unread: true,
+            tagIds: [],
+            subscriptionId: "s1",
+            savedPaperId: "",
+            attachments: [],
+          }],
+        };
+      }
+      if (url.startsWith("/api/qireader/entry?")) {
+        return { id: "e1", html: "<p>RSS body content</p>", savedPaperId: "" };
+      }
+      if (url === "/api/qireader/mark-read") return { ok: true };
+      if (url === "/api/qireader/fulltext") return { html: "<p>Extracted full text body</p>", source: "oxyry" };
+      if (url === "/api/qireader/save") return { id: "deadbeef1234", new: true, queued: false, reader_url: "/read/deadbeef1234" };
+      throw new Error("Unexpected API: " + url);
+    },
+  };
+
+  const sandbox = {
+    window: { PR, __QR_NO_AUTO_INIT__: true, innerWidth: 1400, open: () => {} },
+    document: {
+      readyState: "complete",
+      addEventListener: () => {},
+      createDocumentFragment: () => ({ isFragment: true, children: [], append(...n) { this.children.push(...n); }, get childNodes() { return this.children; } }),
+    },
+    URL,
+    URLSearchParams,
+    console,
+  };
+  sandbox.window.window = sandbox.window;
+  vm.runInNewContext(read("js/qireader/app.js"), sandbox);
+
+  const ctrl = sandbox.window.PR.createQiReaderController();
+  // 1. Login mode switching toggles active tab & visible panel.
+  ctrl.setAuthMode("cookie");
+  assert.equal(ctrl.state.authMode, "cookie");
+  assert.equal(authPanels.find((p) => p.dataset.panel === "cookie").hidden, false);
+  assert.equal(authPanels.find((p) => p.dataset.panel === "password").hidden, true);
+
+  // 2. Init loads bootstrap + default stream + renders folders.
+  await ctrl.init();
+  assert.equal(ctrl.state.connected, true);
+  assert.equal(byId.get("qrWorkspaceView").hidden, false);
+  assert.equal(byId.get("qrFeedsTree").children.length, 1);
+  assert.equal(ctrl.state.entries.length, 1);
+
+  // 3. Selecting an unread entry fetches RSS HTML and auto-marks read.
+  await ctrl.openEntry("e1");
+  assert.equal(ctrl.state.entries[0].unread, false);
+  assert.equal(byId.get("qrArticleBody").innerHTML, "<p>RSS body content</p>");
+  assert.ok(apiCalls.some((c) => c.url === "/api/qireader/mark-read"));
+
+  // 4. Full-text toggle fetches full text and toggles cleanly back to RSS HTML.
+  await ctrl.toggleFullText();
+  assert.equal(ctrl.state.showingFullText, true);
+  assert.equal(byId.get("qrArticleBody").innerHTML, "<p>Extracted full text body</p>");
+  await ctrl.toggleFullText();
+  assert.equal(ctrl.state.showingFullText, false);
+  assert.equal(byId.get("qrArticleBody").innerHTML, "<p>RSS body content</p>");
+
+  // 5. Explicit "保存到文献库" updates savedPaperId and reveals /read/<id> link.
+  await ctrl.saveCurrentEntry(false);
+  assert.equal(ctrl.state.entries[0].savedPaperId, "deadbeef1234");
+  assert.equal(byId.get("qrOpenSavedLink").hidden, false);
+  assert.equal(byId.get("qrOpenSavedLink").href, "/read/deadbeef1234");
+  assert.ok(toasts.some((t) => t.msg.includes("已保存到文献库")));
+});

@@ -1190,6 +1190,18 @@
       }
       select(workspace.id); return;
     }
+    const qireader = window.PRTabsSession.qireader?.(url.href);
+    if (qireader) {
+      if (!tabs.has(qireader.id)) create(qireader.id, qireader.url, "QiReader");
+      else if (tabs.get(qireader.id).url !== qireader.url) {
+        const tab = tabs.get(qireader.id);
+        if (!await save(tab)) return notify(t("尚未保存成功，请保持标签打开，稍后重试"));
+        tab.url = qireader.url;
+        if (tab.sleepState) tab.sleepState.url = qireader.url;
+        tab.frame.src = qireader.url;
+      }
+      select(qireader.id); return;
+    }
     if (["/", "/index.html", "/research"].includes(url.pathname)) {
       const lib = tabs.get("library");
       if (!await save(lib)) return notify(t("尚未保存成功，请保持标签打开，稍后重试"));
@@ -1272,7 +1284,7 @@
     const doc = win.document;
     window.PRTabsVisibility?.setActive(tab.frame, tab.id === active);
     win.PR?.setPollingPaused?.(tab.frame.classList.contains("live-covered"));
-    const workspaceTarget = window.PRTabsSession.workspace?.(win.location?.href);
+    const workspaceTarget = window.PRTabsSession.workspace?.(win.location?.href) || window.PRTabsSession.qireader?.(win.location?.href);
     if (tab.id === "library" && workspaceTarget) {
       void open(workspaceTarget.url);
       tab.url = "/"; tab.frame.src = "/";
@@ -1295,7 +1307,7 @@
       const url = new URL(link.href);
       if (url.origin !== location.origin) return;
       if (url.hash && url.pathname === win.location?.pathname && url.search === win.location?.search) return;
-      if (window.PRTabsSession.workspace?.(url.href)) {
+      if (window.PRTabsSession.workspace?.(url.href) || window.PRTabsSession.qireader?.(url.href)) {
         e.preventDefault();
         e.stopImmediatePropagation();
         open(url.href);
