@@ -129,7 +129,7 @@ test("qireader/app.js handles login mode switch, feed rendering, entry auto-read
     "qrReadToggleBtn", "qrReadLaterToggleBtn", "qrFullTextBtn", "qrSaveBtn", "qrSaveTranslateBtn",
     "qrOpenSavedLink", "qrFootSaveBtn", "qrFootTranslateBtn", "qrFootOpenLink", "qrOriginalLink",
     "qrZenBtn", "qrPrevBtn", "qrNextBtn", "qrDrawerBackdrop", "qrTypeBtn", "qrTypePopover",
-    "qrFontSize", "qrFontSizeVal", "qrLineHeight", "qrLineHeightVal", "qrAutoRead",
+    "qrFontSize", "qrFontSizeVal", "qrLineHeight", "qrLineHeightVal", "qrAutoRead", "qrMcpEnabled",
     "qrImageLightbox", "qrLightboxImg",
   ];
   const byId = new Map(ids.map((id) => [id, new MockEl("div", id)]));
@@ -153,6 +153,7 @@ test("qireader/app.js handles login mode switch, feed rendering, entry auto-read
   const apiCalls = [];
   const toasts = [];
   const lsStore = new Map();
+  let prefsMcpEnabled = false;
   const PR = {
     t: (s, vars) => (vars ? s.replace(/\{(\w+)\}/g, (_, k) => String(vars[k])) : s),
     esc: (s) => String(s || ""),
@@ -186,6 +187,13 @@ test("qireader/app.js handles login mode switch, feed rendering, entry auto-read
     navigateWorkspace: () => {},
     api: async (url, opts = {}) => {
       apiCalls.push({ url, method: opts.method || "GET", body: opts.body });
+      if (url === "/api/prefs") {
+        if ((opts.method || "GET") === "POST") {
+          prefsMcpEnabled = Boolean(opts.body?.ui?.features?.qireader_mcp === true);
+          return { ok: true };
+        }
+        return { ui: { features: { qireader_mcp: prefsMcpEnabled } } };
+      }
       if (url === "/api/qireader/status") {
         return { connected: true, host: "https://www.qireader.com.cn", token: "tok1" };
       }
@@ -332,4 +340,31 @@ test("qireader/app.js handles login mode switch, feed rendering, entry auto-read
   assert.equal(byId.get("qrOpenSavedLink").hidden, false);
   assert.equal(byId.get("qrOpenSavedLink").href, "/read/deadbeef1234");
   assert.ok(toasts.some((t) => t.msg.includes("已保存到文献库")));
+
+  // 6. Research-workspace MCP toggle defaults OFF and syncs via /api/prefs.
+  assert.equal(byId.get("qrMcpEnabled").checked, false);
+  await ctrl.setMcpEnabled(true);
+  assert.equal(prefsMcpEnabled, true);
+  assert.equal(byId.get("qrMcpEnabled").checked, true);
+  const prefsPost = apiCalls.filter((c) => c.url === "/api/prefs" && c.method === "POST").pop();
+  assert.equal(prefsPost.body.ui.features.qireader_mcp, true);
+  await ctrl.setMcpEnabled(false);
+  assert.equal(prefsMcpEnabled, false);
+  assert.equal(byId.get("qrMcpEnabled").checked, false);
+});
+
+test("common/features.js registers qireader_mcp with default OFF (false)", () => {
+  const sandbox = {
+    window: {
+      PR: {
+        t: (s) => s,
+        ls: { get: (_, d) => d, set: () => {} },
+      },
+    },
+  };
+  vm.runInNewContext(read("js/common/features.js"), sandbox);
+  const entry = sandbox.window.PR.FEATURES.find((f) => f[0] === "qireader_mcp");
+  assert.ok(entry, "qireader_mcp feature entry should exist");
+  assert.equal(entry[2], false, "qireader_mcp must default to false");
+  assert.equal(sandbox.window.PR.feature("qireader_mcp"), false);
 });

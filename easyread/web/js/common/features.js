@@ -20,6 +20,7 @@
     ["interactiveWeb", PR.t("交互阅读"), true, PR.t("在桌面阅读器打开在线网页并显示译文")],
     ["retranslate", PR.t("让模型重译一段"), false, PR.t("会花 token，容易误点，默认关；开了之后在段落的“⋯”菜单里")],
     ["autohide_tabs", PR.t("自动隐藏多标签页"), false, PR.t("移出标签列时自动收合，鼠标移至顶部边缘时滑出，提供更开阔的阅读视野")],
+    ["qireader_mcp", PR.t("研究空间 QiReader 订阅检索（MCP）"), false, PR.t("默认关闭；开启后研究空间中的 Agent 可通过只读 MCP 工具按分类或标签搜索和阅读你的 QiReader 文章")],
   ];
   /* [id, 名字, 默认键, 分组, 依赖的功能] */
   PR.KEY_ACTIONS = [

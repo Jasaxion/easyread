@@ -421,7 +421,9 @@ class Handler(BaseHTTPRequestHandler):
         if path in settings_api.POST:  # 设置页：保存配置、模型名单、试一下、取模型列表
             return self._json(200, settings_api.POST[path](json.loads(self._body() or b"{}")))
         if path == "/api/prefs":
-            return self._json(200, prefs.save(json.loads(self._body() or b"{}")))
+            saved = prefs.save(json.loads(self._body() or b"{}"))
+            app.public_api.reset_mcp()
+            return self._json(200, saved)
         if path == "/api/trash":
             body = json.loads(self._body() or b"{}")
             return self._json(200, research_api.trash_post(lib.root, body))

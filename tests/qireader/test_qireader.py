@@ -443,5 +443,300 @@ class QiReaderLibraryIntegrationTest(unittest.TestCase):
             self.assertEqual(self.app.jobs.enqueued[-1][1]["translate_after"], True)
 
 
+class _FakeHandler:
+    def __init__(self, app):
+        self.app = app
+        self.responses = []
+
+    def _json(self, status, payload):
+        self.responses.append((status, payload))
+
+
+class QiReaderMcpToolsTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.home = Path(self.tmp.name)
+        self.libroot = self.home / "library"
+        self.libroot.mkdir()
+        self.session_path = self.home / ".qireader-session.json"
+        self.client = QiReaderClient(self.session_path)
+        _set_dummy_cookie(self.client)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def _paper_dirs(self) -> list[Path]:
+        return [p for p in self.libroot.iterdir() if p.is_dir() and not p.name.startswith(".")]
+
+    def _make_fake_fetch(self):
+        calls = []
+
+        def fake_fetch(url, *, method="GET", headers=None, data=None, timeout=20):
+            calls.append((method, url))
+            if method != "GET" or "/api/markers/mark" in url or "/api/entries/" in url:
+                raise AssertionError(f"QiReader MCP tool performed write request: {method} {url}")
+            if url.endswith("/api/session/user"):
+                return 200, json.dumps({"result": {"id": "u1", "email": "u@example.com", "displayName": "U"}}).encode(), "application/json"
+            if url.endswith("/api/subscriptions"):
+                return 200, json.dumps({"result": {
+                    "version": 10,
+                    "categories": [
+                        {"id": "cat_all", "label": "!all"},
+                        {"id": "cat_ai", "label": "AI 研究"},
+                        {"id": "cat_sys", "label": "系统工程"},
+                    ],
+                    "subscriptions": [
+                        {"id": "sub_1", "feedId": "f1", "title": "DeepMind Blog", "homePageUrl": "https://deepmind.google"},
+                        {"id": "sub_2", "feedId": "f2", "title": "Kernel Notes", "homePageUrl": "https://kernel.example"},
+                    ],
+                    "subscriptionCategories": [
+                        {"subscriptionId": "sub_1", "categoryId": "cat_ai"},
+                        {"subscriptionId": "sub_2", "categoryId": "cat_sys"},
+                    ],
+                }}).encode(), "application/json"
+            if url.endswith("/api/tags"):
+                return 200, json.dumps({"result": {
+                    "version": 5,
+                    "tags": [
+                        {"id": "tag_rl", "label": "!readlater"},
+                        {"id": "tag_agent", "label": "AI智能体"},
+                    ],
+                }}).encode(), "application/json"
+            if url.endswith("/api/markers/unread/counts"):
+                return 200, json.dumps({"result": {
+                    "unreadCounts": [
+                        {"subscriptionId": "sub_1", "count": 5},
+                        {"subscriptionId": "sub_2", "count": 3},
+                    ]
+                }}).encode(), "application/json"
+            if "/api/streams/tag-tag_agent" in url:
+                if "olderThan=1002" in url:
+                    return 200, json.dumps({"result": {
+                        "id": "tag-tag_agent",
+                        "entries": [{
+                            "id": "e2",
+                            "title": "Long-Horizon Agent Planning",
+                            "summary": "<p>Structured planning benchmarks for agents.</p>",
+                            "url": "https://deepmind.google/planning",
+                            "author": "Bob",
+                            "publishedAt": 1797160000000,
+                            "timestamp": "1001",
+                            "status": 0,
+                            "origin": {"feedId": "f1"},
+                            "tagIds": ["tag_agent"],
+                        }],
+                        "hasMore": False,
+                    }}).encode(), "application/json"
+                return 200, json.dumps({"result": {
+                    "id": "tag-tag_agent",
+                    "entries": [{
+                        "id": "e1",
+                        "title": "Tool Use Overview",
+                        "summary": "<p>Function calling patterns.</p>",
+                        "url": "https://deepmind.google/tools",
+                        "author": "Alice",
+                        "publishedAt": 1797162000000,
+                        "timestamp": "1002",
+                        "status": 1,
+                        "origin": {"feedId": "f1"},
+                        "tagIds": ["tag_agent"],
+                    }],
+                    "hasMore": True,
+                }}).encode(), "application/json"
+            if "/api/streams/tag-tag_rl" in url:
+                return 200, json.dumps({"result": {
+                    "id": "tag-tag_rl",
+                    "entries": [{
+                        "id": "e_rl",
+                        "title": "Saved For Later Read",
+                        "summary": "<p>Bookmark summary</p>",
+                        "url": "https://example.com/later",
+                        "timestamp": "2001",
+                        "status": 1,
+                        "origin": {"feedTitle": "PaperWeekly"},
+                        "tagIds": ["tag_rl"],
+                    }],
+                    "hasMore": False,
+                }}).encode(), "application/json"
+            if "/api/streams/category-cat_ai" in url:
+                return 200, json.dumps({"result": {
+                    "id": "category-cat_ai",
+                    "entries": [{
+                        "id": "e_ai",
+                        "title": "AI Category Post",
+                        "summary": "<p>Category scoped hit</p>",
+                        "url": "https://deepmind.google/cat-ai",
+                        "timestamp": "3001",
+                        "status": 0,
+                        "origin": {"feedId": "f1"},
+                    }],
+                    "hasMore": False,
+                }}).encode(), "application/json"
+            if "/api/streams/subscription-sub_2" in url:
+                return 200, json.dumps({"result": {
+                    "id": "subscription-sub_2",
+                    "entries": [{
+                        "id": "e_sys",
+                        "title": "io_uring Deep Dive",
+                        "summary": "<p>Zero-copy Linux IO</p>",
+                        "url": "https://kernel.example/io_uring",
+                        "timestamp": "4001",
+                        "status": 0,
+                        "origin": {"feedId": "f2"},
+                    }],
+                    "hasMore": False,
+                }}).encode(), "application/json"
+            if "/api/entry-contents" in url:
+                return 200, json.dumps({"result": [{
+                    "id": "e2",
+                    "content": "<h2>Summary</h2><blockquote>Key insight</blockquote><p>Read <a href=\"https://deepmind.google/paper\">paper</a> with <code>plan()</code>.<script>evil()</script></p>",
+                }]}).encode(), "application/json"
+            if "nettools1.oxyry.com/text" in url:
+                return 200, json.dumps({
+                    "content": "<article><h1>Full Webpage</h1><p>Complete extracted body paragraph.</p></article>"
+                }).encode(), "application/json"
+            raise AssertionError(f"Unexpected call: {method} {url}")
+
+        return fake_fetch, calls
+
+    def test_mcp_setting_defaults_off_and_gates_workspace_mcp_tools(self):
+        try:
+            from mcp.server.fastmcp import FastMCP  # noqa: F401
+        except ImportError:
+            self.skipTest("Optional MCP dependency is not installed")
+        import asyncio
+        from easyread.qireader import mcp_tools
+        from easyread.workspaces import mcp as ws_mcp
+        from easyread.workspaces.store import Store
+
+        store = Store(self.libroot)
+        project = store.create({"name": "RSS Research"})["project"]
+        pid = project["id"]
+
+        # Default OFF when prefs.json is absent.
+        self.assertFalse(mcp_tools.is_mcp_enabled(self.libroot))
+        srv_off = ws_mcp.build(self.libroot, pid, store=store)
+        tools_off = {t.name for t in asyncio.run(srv_off.list_tools())}
+        self.assertFalse(any(name.startswith("qireader_") for name in tools_off))
+
+        # Explicitly false stays OFF.
+        write_json_atomic(self.home / "prefs.json", {"ui": {"features": {"qireader_mcp": False}}})
+        self.assertFalse(mcp_tools.is_mcp_enabled(self.libroot))
+        srv_false = ws_mcp.build(self.libroot, pid, store=store)
+        self.assertFalse(any(t.name.startswith("qireader_") for t in asyncio.run(srv_false.list_tools())))
+
+        # Explicitly true enables ONLY the 3 read-only QiReader tools (never save_to_project or discover_feeds).
+        write_json_atomic(self.home / "prefs.json", {"ui": {"features": {"qireader_mcp": True}}})
+        self.assertTrue(mcp_tools.is_mcp_enabled(self.libroot))
+        srv_on = ws_mcp.build(self.libroot, pid, store=store)
+        tools_on = {t.name: t for t in asyncio.run(srv_on.list_tools())}
+        expected_qr = {"qireader_list_feeds", "qireader_search_articles", "qireader_read_article"}
+        self.assertTrue(expected_qr.issubset(tools_on.keys()))
+        self.assertNotIn("qireader_save_to_project", tools_on)
+        self.assertNotIn("qireader_discover_feeds", tools_on)
+        for name in expected_qr:
+            self.assertTrue(tools_on[name].annotations.readOnlyHint, name)
+            self.assertFalse(tools_on[name].annotations.destructiveHint, name)
+
+        # Library-local .prefs.json takes precedence over parent prefs.json.
+        write_json_atomic(self.libroot / ".prefs.json", {"ui": {"features": {"qireader_mcp": False}}})
+        self.assertFalse(mcp_tools.is_mcp_enabled(self.libroot))
+
+    def test_list_feeds_search_scoping_pagination_and_read_article_are_strictly_read_only(self):
+        from easyread.qireader import mcp_tools
+
+        fake_fetch, _ = self._make_fake_fetch()
+        with mock.patch.object(self.client, "_fetch_raw", side_effect=fake_fetch):
+            directory = mcp_tools.list_feeds(self.client)
+            self.assertEqual(directory["total_unread"], 8)
+            self.assertEqual([c["label"] for c in directory["categories"]], ["AI 研究", "系统工程"])
+            self.assertEqual([t["label"] for t in directory["tags"]], ["稍后读", "AI智能体"])
+            self.assertEqual(len(directory["subscriptions"]), 2)
+
+            filtered = mcp_tools.list_feeds(self.client, query="DeepMind")
+            self.assertEqual([s["title"] for s in filtered["subscriptions"]], ["DeepMind Blog"])
+
+            # Tag-scoped search paginates across olderThan cursor to match page 2.
+            res_tag = mcp_tools.search_articles(self.client, libroot=self.libroot, tag="AI智能体", query="planning", max_scan=50)
+            self.assertEqual(res_tag["scope_label"], "tag:AI智能体")
+            self.assertEqual(res_tag["scanned"], 2)
+            self.assertEqual(res_tag["matched"], 1)
+            self.assertEqual(res_tag["items"][0]["entry_id"], "e2")
+            self.assertEqual(res_tag["items"][0]["feed_title"], "DeepMind Blog")
+            self.assertEqual(res_tag["items"][0]["tags"], ["AI智能体"])
+            self.assertEqual(res_tag["items"][0]["saved_document_id"], "")
+
+            # Read Later tag alias scoping (also verifies origin.feedTitle fallback).
+            res_rl = mcp_tools.search_articles(self.client, libroot=self.libroot, tag="稍后读")
+            self.assertEqual(res_rl["scope_label"], "tag:!readlater")
+            self.assertEqual(res_rl["items"][0]["entry_id"], "e_rl")
+            self.assertEqual(res_rl["items"][0]["feed_title"], "PaperWeekly")
+
+            # Category scoping.
+            res_cat = mcp_tools.search_articles(self.client, libroot=self.libroot, category="AI 研究")
+            self.assertEqual(res_cat["scope_label"], "category:AI 研究")
+            self.assertEqual(res_cat["items"][0]["entry_id"], "e_ai")
+
+            # Subscription scoping.
+            res_sub = mcp_tools.search_articles(self.client, libroot=self.libroot, subscription="Kernel")
+            self.assertEqual(res_sub["scope_label"], "subscription:Kernel Notes")
+            self.assertEqual(res_sub["items"][0]["entry_id"], "e_sys")
+
+            # Unknown tag or category MUST raise ValueError (never silently fall back to !all).
+            with self.assertRaises(ValueError):
+                mcp_tools.search_articles(self.client, tag="不存在的标签")
+            with self.assertRaises(ValueError):
+                mcp_tools.search_articles(self.client, category="不存在的分类")
+
+            # Read article (RSS & full_text) converts HTML cleanly without mutating state or disk.
+            rss_doc = mcp_tools.read_article(self.client, stream_id="tag-tag_agent", entry_id="e2", url="https://deepmind.google/planning")
+            self.assertEqual(rss_doc["source"], "rss")
+            self.assertIn("## Summary", rss_doc["text"])
+            self.assertIn("> Key insight", rss_doc["text"])
+            self.assertIn("[paper](https://deepmind.google/paper)", rss_doc["text"])
+            self.assertIn("`plan()`", rss_doc["text"])
+            self.assertNotIn("evil()", rss_doc["text"])
+
+            full_doc = mcp_tools.read_article(
+                self.client,
+                stream_id="tag-tag_agent",
+                entry_id="e2",
+                url="https://deepmind.google/planning",
+                full_text=True,
+            )
+            self.assertEqual(full_doc["source"], "full_text:oxyry")
+            self.assertIn("# Full Webpage", full_doc["text"])
+            self.assertIn("Complete extracted body paragraph.", full_doc["text"])
+
+            # Still ZERO library folders created.
+            self.assertEqual(self._paper_dirs(), [])
+
+    def test_http_search_endpoint_respects_mcp_toggle_when_source_is_mcp(self):
+        app = _FakeApp(self.libroot)
+        app.qireader = self.client
+        handler = _FakeHandler(app)
+
+        fake_fetch, _ = self._make_fake_fetch()
+        with mock.patch.object(self.client, "_fetch_raw", side_effect=fake_fetch):
+            # When source=mcp and setting is default OFF, endpoint returns 403.
+            handled = qireader_api.get(handler, "/api/qireader/search", {"source": ["mcp"], "tag": ["AI智能体"]})
+            self.assertTrue(handled)
+            self.assertEqual(handler.responses[-1][0], 403)
+
+            # Direct read-only search works for authenticated user.
+            qireader_api.get(handler, "/api/qireader/search", {"tag": ["AI智能体"], "q": ["planning"]})
+            status, body = handler.responses[-1]
+            self.assertEqual(status, 200)
+            self.assertEqual(body["matched"], 1)
+            self.assertEqual(body["items"][0]["entry_id"], "e2")
+
+            # Turning setting ON allows source=mcp search.
+            write_json_atomic(self.home / "prefs.json", {"ui": {"features": {"qireader_mcp": True}}})
+            qireader_api.get(handler, "/api/qireader/search", {"source": ["mcp"], "category": ["AI 研究"]})
+            status2, body2 = handler.responses[-1]
+            self.assertEqual(status2, 200)
+            self.assertEqual(body2["items"][0]["entry_id"], "e_ai")
+
+
 if __name__ == "__main__":
     unittest.main()

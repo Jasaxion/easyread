@@ -13,10 +13,18 @@ class MCPBridge:
         from mcp.server.transport_security import TransportSecuritySettings
         from mcp.types import CallToolResult, TextContent, ToolAnnotations
         import json
+        from ..qireader import mcp_tools as qireader_mcp
+        from ..qireader.client import QiReaderError
+        from . import qireader_api
+
+        qireader_enabled = qireader_mcp.is_mcp_enabled(api.app.lib.root)
+        instructions = "Read your EasyRead library. Import tasks are asynchronous; inspect state and processing separately. File uploads use POST /api/v1/imports/file."
+        if qireader_enabled:
+            instructions += qireader_mcp.MCP_GUIDANCE
 
         # Host/Origin and access-code checks run in public_routes before dispatch.
         self.server = FastMCP("EasyRead", stateless_http=True, json_response=True,
-                             instructions="Read your EasyRead library. Import tasks are asynchronous; inspect state and processing separately. File uploads use POST /api/v1/imports/file.",
+                             instructions=instructions,
                              transport_security=TransportSecuritySettings(enable_dns_rebinding_protection=False))
         functions = {"get_info": api.info, "list_documents": api.documents, "get_document": api.document,
                      "get_notes": api.notes, "get_highlights": api.highlights, "get_content": api.content,
@@ -30,12 +38,22 @@ class MCPBridge:
                 except APIError as exc:
                     body = exc.body()
                     return CallToolResult(isError=True, content=[TextContent(type="text", text=json.dumps(body))], structuredContent=body)
+                except (QiReaderError, ValueError) as exc:
+                    body = {"error": {"code": "qireader_error" if isinstance(exc, QiReaderError) else "invalid_request", "message": str(exc)}}
+                    return CallToolResult(isError=True, content=[TextContent(type="text", text=json.dumps(body, ensure_ascii=False))], structuredContent=body)
             return invoke
         for name, fn in functions.items():
             self.server.add_tool(wrap(fn), name=name,
                                  description=DESCRIPTIONS[name],
                                  annotations=ToolAnnotations(readOnlyHint=name != "import_url", destructiveHint=False,
                                                              openWorldHint=name == "import_url"))
+        if qireader_enabled:
+            for name, fn, desc in qireader_mcp.make_mcp_handlers(
+                api.app.lib.root, client_getter=lambda: qireader_api.client_for(api.app)
+            ):
+                self.server.add_tool(wrap(fn), name=name, description=desc,
+                                     annotations=ToolAnnotations(readOnlyHint=True, destructiveHint=False,
+                                                                 openWorldHint=False))
         self.asgi = self.server.streamable_http_app()
         self.loop = asyncio.new_event_loop()
         self.ready = threading.Event()

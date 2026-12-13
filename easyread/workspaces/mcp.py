@@ -77,6 +77,8 @@ def build(libroot, pid: str, *, api=None, store=None):
     """Create the FastMCP server for one project without starting a transport."""
     from mcp.server.fastmcp import FastMCP
     from mcp.types import CallToolResult, TextContent, ToolAnnotations
+    from ..qireader import mcp_tools as qireader_mcp
+    from ..qireader.client import QiReaderError
     from ..server.public_api import APIError
 
     libroot = Path(libroot)
@@ -109,6 +111,9 @@ def build(libroot, pid: str, *, api=None, store=None):
             'list_project_papers': 'List this project\'s linked snapshots only. Unlinked local papers are not available.',
             'link_paper': 'Unavailable remotely: ask the user to link/relink this paper in EasyRead to transfer/refresh its snapshot.',
             'unlink_paper': 'Remove this project\'s linked snapshot; never delete the original local paper.'}
+    qireader_enabled = (not snapshot_mode) and qireader_mcp.is_mcp_enabled(libroot)
+    if qireader_enabled:
+        instructions = instructions + qireader_mcp.MCP_GUIDANCE
     server = FastMCP("EasyRead research project", instructions=instructions)
 
     def guard(fn):
@@ -118,6 +123,9 @@ def build(libroot, pid: str, *, api=None, store=None):
                 return fn(*args, **kwargs)
             except APIError as error:
                 return _failure(CallToolResult, TextContent, error.body())
+            except QiReaderError as error:
+                return _failure(CallToolResult, TextContent,
+                                {"error": str(error), "code": "qireader_error"})
             except ValueError as error:
                 return _failure(CallToolResult, TextContent,
                                 {"error": str(error), "code": getattr(error, "code", "invalid_request")})
@@ -145,6 +153,11 @@ def build(libroot, pid: str, *, api=None, store=None):
         server.add_tool(guard(fn), name=name, description=descriptions[name],
                         annotations=ToolAnnotations(readOnlyHint=name not in writers, destructiveHint=False,
                                                     openWorldHint=False))
+    if qireader_enabled:
+        for name, fn, desc in qireader_mcp.make_mcp_handlers(libroot):
+            server.add_tool(guard(fn), name=name, description=desc,
+                            annotations=ToolAnnotations(readOnlyHint=True, destructiveHint=False,
+                                                        openWorldHint=False))
     return server
 
 

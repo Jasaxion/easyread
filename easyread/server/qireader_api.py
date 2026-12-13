@@ -10,6 +10,7 @@ from bs4 import BeautifulSoup
 from ..app import config
 from ..app.i18n import tr
 from ..library.library import sha256_bytes
+from ..qireader import mcp_tools as qireader_mcp
 from ..qireader.client import QiReaderClient, QiReaderError
 from ..qireader.sanitizer import build_library_html, format_published_date, is_public_http_url
 from ..weblog import snapshot
@@ -165,6 +166,34 @@ def get(handler, path: str, query: dict) -> bool:
             return True
         if path == "/api/qireader/counts":
             handler._json(200, client.unread_counts())
+            return True
+        if path == "/api/qireader/search":
+            if (query.get("source") or [""])[0] == "mcp" and not qireader_mcp.is_mcp_enabled(handler.app.lib.root):
+                handler._json(403, {"error": tr("研究空间 QiReader MCP 检索开关未开启，请先在设置中启用")})
+                return True
+            q_str = (query.get("q") or query.get("query") or [""])[0]
+            cat = (query.get("category") or [""])[0]
+            tag = (query.get("tag") or [""])[0]
+            sub = (query.get("subscription") or [""])[0]
+            sid = (query.get("streamId") or query.get("stream_id") or [""])[0]
+            unread_only = (query.get("unreadOnly") or query.get("unread_only") or ["0"])[0] in ("1", "true", "True")
+            limit = int((query.get("limit") or ["20"])[0] or 20)
+            max_scan = int((query.get("maxScan") or query.get("max_scan") or ["120"])[0] or 120)
+            handler._json(
+                200,
+                qireader_mcp.search_articles(
+                    client,
+                    libroot=handler.app.lib.root,
+                    query=q_str,
+                    category=cat,
+                    tag=tag,
+                    subscription=sub,
+                    stream_id=sid,
+                    unread_only=unread_only,
+                    limit=limit,
+                    max_scan=max_scan,
+                ),
+            )
             return True
         if path == "/api/qireader/stream":
             stream_id = (query.get("streamId") or [""])[0]

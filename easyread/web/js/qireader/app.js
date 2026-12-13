@@ -1129,6 +1129,9 @@ window.PR = window.PR || {};
         state.prefs.autoRead = Boolean(e.target.checked);
         saveLocalPrefs();
       });
+      $("#qrMcpEnabled")?.addEventListener("change", (e) => {
+        void setMcpEnabled(Boolean(e.target.checked));
+      });
 
       // 图片点击放大灯箱
       const lightbox = $("#qrImageLightbox");
@@ -1182,9 +1185,45 @@ window.PR = window.PR || {};
       });
     }
 
+    async function loadMcpSetting() {
+      const box = $("#qrMcpEnabled");
+      if (!box) return;
+      const localUi = PR.ls.get("easyread-ui", {});
+      box.checked = Boolean(localUi?.features?.qireader_mcp === true);
+      try {
+        const srv = await PR.api("/api/prefs");
+        const enabled = Boolean(srv?.ui?.features?.qireader_mcp === true);
+        box.checked = enabled;
+        const nextUi = Object.assign({}, localUi, {
+          features: Object.assign({}, localUi?.features || {}, srv?.ui?.features || {}, { qireader_mcp: enabled }),
+        });
+        PR.ls.set("easyread-ui", nextUi);
+      } catch (_) { /* keep default false */ }
+    }
+
+    async function setMcpEnabled(enabled) {
+      const box = $("#qrMcpEnabled");
+      if (box) box.disabled = true;
+      try {
+        const srv = await PR.api("/api/prefs").catch(() => ({}));
+        const curUi = Object.assign({}, PR.ls.get("easyread-ui", {}), srv?.ui || {});
+        const features = Object.assign({}, PR.ls.get("easyread-ui", {})?.features || {}, curUi.features || {}, { qireader_mcp: Boolean(enabled) });
+        await PR.api("/api/prefs", { method: "POST", body: { ui: Object.assign({}, curUi, { features }) } });
+        PR.ls.set("easyread-ui", Object.assign({}, curUi, { features }));
+        if (box) box.checked = Boolean(enabled);
+        PR.toast(enabled ? PR.t("已开启研究空间 QiReader MCP 检索") : PR.t("已关闭研究空间 QiReader MCP 检索"));
+      } catch (err) {
+        if (box) box.checked = !enabled;
+        PR.toast(err.message);
+      } finally {
+        if (box) box.disabled = false;
+      }
+    }
+
     async function init() {
       applyTypography();
       bindEvents();
+      void loadMcpSetting();
       try {
         await loadBootstrap(true);
       } catch (err) {
@@ -1198,6 +1237,8 @@ window.PR = window.PR || {};
       submitLogin,
       submitCookieLogin,
       loadBootstrap,
+      loadMcpSetting,
+      setMcpEnabled,
       selectStream,
       openEntry,
       toggleFullText,

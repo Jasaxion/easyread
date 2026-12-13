@@ -709,7 +709,7 @@ class QiReaderClient:
                 "thumbnail": thumb,
                 "subscriptionId": str(item.get("subscriptionId") or ""),
                 "feedId": str(item.get("feedId") or origin.get("feedId") or ""),
-                "feedTitle": str(item.get("feedTitle") or origin.get("title") or ""),
+                "feedTitle": str(item.get("feedTitle") or origin.get("feedTitle") or origin.get("title") or ""),
                 "attachments": attachments,
             })
         if isinstance(resp, dict) and "hasMore" in resp:

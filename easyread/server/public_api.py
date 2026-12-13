@@ -73,6 +73,16 @@ class PublicAPI:
         if self._mcp:
             self._mcp.close()
 
+    def reset_mcp(self):
+        with self._mcp_lock:
+            if self._mcp is not None:
+                try:
+                    self._mcp.close()
+                except Exception:  # noqa: BLE001
+                    pass
+                self._mcp = None
+            self._mcp_error = None
+
     @property
     def imports(self):
         with self._imports_lock:
