@@ -952,7 +952,12 @@
   }
 
   window.addEventListener?.("dragenter", (e) => {
-    document.body?.classList?.add("is-dragging-over");
+    const types = Array.from(e?.dataTransfer?.types || []);
+    const isShellDrag = !types.length || Boolean(draggedTabId || draggedGroupId) ||
+      types.some((tp) => tp === "Files" || tp.startsWith("application/x-paperread"));
+    if (isShellDrag) {
+      document.body?.classList?.add("is-dragging-over");
+    }
     if (isAutoHide && e.clientY <= 65) {
       revealTabBar();
     }
@@ -978,6 +983,14 @@
   window.addEventListener?.("drop", () => {
     document.body?.classList?.remove("is-dragging-over");
     if (isAutoHide) scheduleHideTabBar(350);
+  });
+
+  window.addEventListener?.("dragend", () => {
+    document.body?.classList?.remove("is-dragging-over");
+  });
+
+  window.addEventListener?.("blur", () => {
+    document.body?.classList?.remove("is-dragging-over");
   });
 
   /* ---------------- Context Menu & Popover ---------------- */

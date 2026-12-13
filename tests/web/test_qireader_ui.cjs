@@ -15,6 +15,10 @@ test("qireader.html loads real EasyRead assets in dependency order and library.h
   assert.ok(!html.includes("PaperRead"));
   assert.ok(!html.includes("paperread-mark.png"));
   assert.ok(!html.includes("qrMcpEnabled"));
+  assert.ok(!/beta/i.test(html), "qireader.html must not contain Beta badge");
+  assert.ok(!html.includes("qr-article-foot"), "save actions should live at the top of the article, not footer");
+  assert.ok(html.includes('id="qrMobileBackBtn"'), "mobile reading view needs a back-to-list button");
+  assert.ok(html.indexOf('id="qrSaveBtn"') < html.indexOf('id="qrArticleBody"'), "save buttons must appear above article body");
   const deps = [
     "common/i18n.js",
     "common/util.js",
@@ -27,7 +31,10 @@ test("qireader.html loads real EasyRead assets in dependency order and library.h
   for (let i = 1; i < deps.length; i++) {
     assert.ok(html.indexOf(deps[i - 1]) < html.indexOf(deps[i]), `${deps[i - 1]} must precede ${deps[i]}`);
   }
-  assert.ok(read("library.html").includes('href="/qireader"'));
+  const libHtml = read("library.html");
+  assert.ok(libHtml.includes('href="/qireader"'));
+  assert.ok(libHtml.includes('class="btn icon line qr-rss-btn"'));
+  assert.ok(!libHtml.includes('>QiReader</a>'), "library main screen should use RSS icon button instead of QiReader text");
 });
 
 test("PRTabsSession.qireader accepts local /qireader routes and rejects untrusted origins", () => {
@@ -128,7 +135,7 @@ test("qireader/app.js handles login mode switch, feed rendering, entry auto-read
     "qrReaderScroll", "qrArticleFeed", "qrArticleAuthor", "qrArticleTime", "qrArticleTitle",
     "qrArticleAttachments", "qrArticleBody", "qrArticleSavedPill", "qrArticleFullTextPill",
     "qrReadToggleBtn", "qrReadLaterToggleBtn", "qrFullTextBtn", "qrSaveBtn", "qrSaveTranslateBtn",
-    "qrOpenSavedLink", "qrFootSaveBtn", "qrFootTranslateBtn", "qrFootOpenLink", "qrOriginalLink",
+    "qrOpenSavedLink", "qrOriginalLink", "qrMobileBackBtn",
     "qrZenBtn", "qrPrevBtn", "qrNextBtn", "qrDrawerBackdrop", "qrTypeBtn", "qrTypePopover",
     "qrFontSize", "qrFontSizeVal", "qrLineHeight", "qrLineHeightVal", "qrAutoRead",
     "qrImageLightbox", "qrLightboxImg",
@@ -521,4 +528,41 @@ test("qireader/app.js drains all 30+ prefetched bodies and preserves multi-page 
   await ctrl.selectStream("category-c_all", "全部文章", "all", "c_all");
   assert.equal(ctrl.state.entries.length, 60, "silent revalidation must never truncate paginated articles");
   assert.equal(ctrl.state.entries.find((e) => e.id === "e1").unread, false, "local read state must survive silent revalidation");
+});
+
+test("createQiReaderRecentCache enforces fixed stream count & 2 MB body byte LRU caps and clears cleanly", async () => {
+  const sandbox = { window: { PR: {}, __QR_NO_AUTO_INIT__: true }, document: { readyState: "complete", addEventListener: () => {} }, console };
+  sandbox.window.window = sandbox.window;
+  vm.runInNewContext(read("js/qireader/app.js"), sandbox);
+
+  const backend = { streams: new Map(), bodies: new Map() };
+  const cache = sandbox.window.PR.createQiReaderRecentCache(backend);
+
+  // 1. Writing 20 streams evicts oldest beyond cap of 16.
+  for (let i = 1; i <= 20; i++) {
+    await cache.putStream("s-" + i, [{ id: "e-" + i, title: "T" + i }], false);
+    backend.streams.get("s-" + i).at = i * 1000;
+  }
+  await cache.putStream("s-21", [{ id: "e-21", title: "T21" }], true);
+  assert.ok(backend.streams.size <= 16, `expected <= 16 streams, got ${backend.streams.size}`);
+  assert.equal(await cache.getStream("s-1"), null, "oldest stream should be evicted");
+  assert.ok((await cache.getStream("s-21"))?.entries[0].id === "e-21");
+
+  // 2. Oversized single body (> 120 KB) is rejected; total stored bodies never exceed 40 items or 2 MB.
+  await cache.putBody("huge", "x".repeat(130 * 1024));
+  assert.equal(await cache.getBody("huge"), null);
+  const body50k = "<p>" + "a".repeat(48 * 1024) + "</p>";
+  for (let i = 1; i <= 30; i++) {
+    await cache.putBody("b-" + i, body50k);
+    if (backend.bodies.has("b-" + i)) backend.bodies.get("b-" + i).at = i * 1000;
+  }
+  const totalBytes = Array.from(backend.bodies.values()).reduce((sum, r) => sum + r.bytes, 0);
+  assert.ok(totalBytes <= 2 * 1024 * 1024, `total body bytes ${totalBytes} exceeded 2 MB cap`);
+  assert.ok(backend.bodies.size <= 40);
+  assert.ok(await cache.getBody("b-30"));
+
+  // 3. Clear removes all cached streams and bodies.
+  await cache.clear();
+  assert.equal(backend.streams.size, 0);
+  assert.equal(backend.bodies.size, 0);
 });

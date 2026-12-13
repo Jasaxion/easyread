@@ -1,6 +1,7 @@
 """HTTP 服务：默认只监听本机，容器部署显式开放。文献库页、阅读页、导入、后台任务。"""
 from __future__ import annotations
 
+import gzip
 import json
 import mimetypes
 import os
@@ -114,6 +115,32 @@ class Handler(BaseHTTPRequestHandler):
         if ctype.startswith("text/") or ctype.endswith("javascript"):
             ctype += "; charset=utf-8"
         self._send(200, path.read_bytes(), ctype, cache)
+
+    def _send_snapshot_html(self, path: Path):
+        if not path or not path.is_file():
+            return self._json(404, {"error": "not found"})
+        raw = path.read_bytes()
+        accept = self.headers.get("Accept-Encoding", "")
+        if hasattr(self.headers, "get_all"):
+            accept = ",".join(self.headers.get_all("Accept-Encoding", []))
+        use_gzip = len(raw) >= 1024 and "Range" not in self.headers and static_files._accepts_gzip(accept)
+        body = gzip.compress(raw, compresslevel=6, mtime=0) if use_gzip else raw
+        if use_gzip and len(body) >= len(raw):
+            use_gzip = False
+            body = raw
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("X-EasyRead-Web-Build", pwa.build_id())
+        self.send_header("Vary", "Accept-Encoding")
+        if use_gzip:
+            self.send_header("Content-Encoding", "gzip")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        if self.close_connection:
+            self.send_header("Connection", "close")
+        self.end_headers()
+        if self.command != "HEAD":
+            self.wfile.write(body)
 
     def _redirect(self, location: str):
         self.send_response(302)
@@ -311,7 +338,7 @@ class Handler(BaseHTTPRequestHandler):
             _, _, pid, rel = path.split("/", 3)
             ws = lib.ws(pid)
             if ws and rel == "source.html" and (ws.load("paper") or {}).get("meta", {}).get("source_type") == "web":
-                return self._file(ws.root / "source.html", ctype="text/html; charset=utf-8")
+                return self._send_snapshot_html(ws.root / "source.html")
             if ws and re.fullmatch(r"extract/page-[0-9]{3,6}\.chars\.json", rel):
                 if parse_qs(url.query).get("selection") == ["2"]:
                     from ..pdf.selectable_text import page_file

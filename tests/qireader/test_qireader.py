@@ -1,4 +1,4 @@
-"""QiReader beta integration tests: auth/session, API invariants, sanitizer, zero-storage streaming & explicit save."""
+"""QiReader integration tests: auth/session, API invariants, sanitizer, zero-storage streaming & explicit save."""
 from __future__ import annotations
 
 import io

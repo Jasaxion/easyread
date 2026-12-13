@@ -48,6 +48,8 @@ class WebTest(unittest.TestCase):
         self.assertTrue(doc.select_one('p.body strong'))
         self.assertEqual(doc.select_one('p.body a')['href'], 'https://example.com/reference')
         self.assertEqual(doc.img['src'], 'https://example.com/chart.png')
+        self.assertEqual(doc.img.get('loading'), 'lazy')
+        self.assertEqual(doc.img.get('decoding'), 'async')
         self.assertFalse(doc.select('script, iframe, [onclick], [onload]'))
         self.assertFalse(any(a.get('href', '').startswith('java') for a in doc.find_all('a')))
         runs = ' '.join(r['en'] for b in blocks for r in b.get('web_runs', []))

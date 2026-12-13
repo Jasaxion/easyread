@@ -11,6 +11,7 @@ from functools import lru_cache
 from ..app import config, i18n
 
 PUBLIC = {"/sw.js", "/manifest.webmanifest", "/pwa/shell/library", "/pwa/shell/reader",
+          "/pwa/shell/qireader", "/pwa/shell/tabs",
           "/web/css/pwa.css", "/web/js/common/pwa-window.js"}
 PUBLIC.update(f"/web/pwa/icon-{size}.png" for size in (180, 192, 512))
 
@@ -70,7 +71,7 @@ def get(handler, path):
         handler._send(200, worker().encode(), "text/javascript; charset=utf-8")
     elif path == "/manifest.webmanifest":
         handler._file(config.WEB / "pwa" / "manifest.webmanifest", ctype="application/manifest+json")
-    elif path in ("/pwa/shell/library", "/pwa/shell/reader"):
+    elif path in ("/pwa/shell/library", "/pwa/shell/reader", "/pwa/shell/qireader", "/pwa/shell/tabs"):
         # No document ID, CSRF token, account state or server settings in these templates.
         page = (config.WEB / (path.rsplit("/", 1)[1] + ".html")).read_text(encoding="utf-8")
         handler._send(200, i18n.inject(page).encode(), "text/html; charset=utf-8")

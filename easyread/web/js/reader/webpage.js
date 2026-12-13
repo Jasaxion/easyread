@@ -14,6 +14,7 @@
 
   // Only EasyRead's own nodes are styled; the site's layout and assets stay intact.
   const FRAME_STYLE = `
+    html[data-easyread-document], html[data-easyread-document] > body { overflow-y:hidden!important; height:auto!important; min-height:0!important; max-height:none!important }
     [data-easyread-run] { display:contents }
     [data-easyread-side][hidden] { display:none!important }
     [data-easyread-document] mark.hl { color:inherit; border:0; border-radius:2px; padding:.06em 0; cursor:pointer; background:#f8e6a1 }
@@ -154,8 +155,9 @@
   function updateText() {
     if (!nativeMode || !loaded || PR.editingKey) return;
     const view = PR.readingView(), originalFirst = PR.originalFirst();
+    const layoutChanged = view !== lastView || originalFirst !== lastOrder;
     if (selection()?.toString()) {
-      if (view !== lastView || originalFirst !== lastOrder) PR.webClearSelection();
+      if (layoutChanged) PR.webClearSelection();
       else { dirty = true; return; }
     }
     dirty = false; lastView = view; lastOrder = originalFirst;
@@ -182,17 +184,36 @@
     }
     PR.applyMarks();
     renderPins();
-    resize(true);
+    resize(layoutChanged);
+  }
+  function measureDocHeight(d) {
+    const de = d?.documentElement, b = d?.body;
+    return Math.ceil(Math.max(
+      500,
+      de?.scrollHeight || 0,
+      b?.scrollHeight || 0,
+      de?.offsetHeight || 0,
+      b?.offsetHeight || 0
+    )) + 4;
   }
   function resize(shrink = false) {
     if (!nativeMode || !loaded || resizing) return;
     resizing = true;
-    const parentScroll = scrollY;
+    const parentScroll = typeof scrollY === "number" ? scrollY : 0;
+    const outerRoot = document.documentElement;
+    const prevMinH = shrink && outerRoot?.style ? outerRoot.style.minHeight : "";
+    // Hold outer scroll height while measuring so the page never collapses to 100dvh or cancels wheel momentum.
+    if (shrink && outerRoot?.style) outerRoot.style.minHeight = (outerRoot.scrollHeight || 0) + "px";
     if (shrink) frame.style.height = "1px";
-    const height = Math.max(500, doc().documentElement.scrollHeight);
+    const height = measureDocHeight(doc());
     if (frame.style.height !== height + "px") frame.style.height = height + "px";
-    // Shrinking the frame for measurement must not clamp the outer page to its top.
-    if (shrink) { frame.getBoundingClientRect(); window.scrollTo({ top: parentScroll, behavior: "instant" }); }
+    if (shrink) {
+      frame.getBoundingClientRect?.();
+      if (outerRoot?.style) outerRoot.style.minHeight = prevMinH;
+      if (typeof scrollY === "number" && scrollY !== parentScroll) {
+        window.scrollTo({ top: parentScroll, behavior: "instant" });
+      }
+    }
     resizing = false;
   }
 
@@ -307,7 +328,10 @@
       e.dataTransfer.setData("text/plain", selected.quote);
     });
     d.addEventListener("dragend", () => PR.endChatDrag?.());
-    new ResizeObserver(() => resize()).observe(d.body);
+    const ro = new ResizeObserver(() => resize());
+    if (d.documentElement) ro.observe(d.documentElement);
+    if (d.body) ro.observe(d.body);
+    d.addEventListener?.("load", () => resize(), true);
     d.fonts?.ready.then(() => resize(true));
     syncFrameAppearance();
   }
@@ -439,24 +463,51 @@
         layout.append(button);
       }
       PR.$("#bar .view-seg").before(layout);
-      frame = PR.el("iframe", { id: "webSnapshot", title: S.paper.meta.title_en, sandbox: "allow-same-origin allow-popups allow-popups-to-escape-sandbox", referrerpolicy: "no-referrer" });
+      frame = PR.el("iframe", { id: "webSnapshot", title: S.paper.meta.title_en, scrolling: "no", sandbox: "allow-same-origin allow-popups allow-popups-to-escape-sandbox", referrerpolicy: "no-referrer" });
       PR.$("#stage").before(frame);
       syncLayout();
       const hasFrameSource = () => frame.hasAttribute ? (frame.hasAttribute("src") || frame.hasAttribute("srcdoc")) : Boolean(frame.src || frame.srcdoc);
-      frame.addEventListener("load", () => {
+      let initializedDoc = null, readyPoll = null;
+      const stopReadyPoll = () => { if (readyPoll != null && typeof clearInterval === "function") clearInterval(readyPoll); readyPoll = null; };
+      const initLoadedFrame = () => {
         if (!hasFrameSource()) return;
+        const d = frame.contentDocument;
+        if (d && d === initializedDoc) { resize(true); return; }
+        const isSrcdoc = frame.hasAttribute ? frame.hasAttribute("srcdoc") : Boolean(frame.srcdoc);
+        if (d && d.URL === "about:blank" && !S.web_snapshot && !isSrcdoc) return;
+        stopReadyPoll();
+        if (d) initializedDoc = d;
         loaded = true; register(); bind(); updateText();
-        if (doc()?.querySelector('canvas, input[type="range"], [role="slider"], [data-easyread-interactive]')) PR.detectInlineWeb?.();
+        if (doc()?.querySelector?.('canvas, input[type="range"], [role="slider"], [data-easyread-interactive]')) PR.detectInlineWeb?.();
         if (!nativeMode) return;
         if (pendingPosition) { alignPosition(pendingPosition); pendingPosition = null; }
-        else if (location.hash.startsWith("#b-")) PR.jumpTo(location.hash.slice(1), { noBack: true, instant: true });
+        else if (typeof location !== "undefined" && location.hash?.startsWith("#b-")) PR.jumpTo(location.hash.slice(1), { noBack: true, instant: true });
         else PR.restoreProgress();
-      });
+      };
+      frame.addEventListener("load", initLoadedFrame);
       PR.loadWebSnapshot = () => {
         if (hasFrameSource()) return;
         if (S.web_snapshot) frame.srcdoc = S.web_snapshot;
         else if (missingSnapshot) frame.srcdoc = "<!doctype html><html><body></body></html>";
-        else frame.src = "/p/" + PR.pid + "/source.html";
+        else {
+          frame.src = "/p/" + PR.pid + "/source.html";
+          // Mount and size as soon as the same-origin snapshot DOM is interactive,
+          // without waiting on slow or unreachable third-party images to time out.
+          if (typeof setInterval === "function") {
+            let ticks = 0;
+            stopReadyPoll();
+            readyPoll = setInterval(() => {
+              ticks++;
+              if (loaded || ticks > 60) { stopReadyPoll(); return; }
+              try {
+                const d = frame.contentDocument;
+                if (d && d.URL && d.URL !== "about:blank" && d.readyState && d.readyState !== "loading" && d.body) {
+                  initLoadedFrame();
+                }
+              } catch (_) { stopReadyPoll(); }
+            }, 50);
+          }
+        }
       };
       if (window.frameElement?.dataset.requestInline) {
         delete window.frameElement.dataset.requestInline;

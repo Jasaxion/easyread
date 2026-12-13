@@ -77,7 +77,7 @@
 <main class="qr-auth-shell" id="qrAuthView" hidden>
   <section class="qr-auth-card">
     <header class="qr-auth-head">
-      <p class="eyebrow">QIREADER RSS · BETA</p>
+      <p class="eyebrow">RSS 订阅阅读</p>
       <h1>连接你的 QiReader 账号</h1>
       <p class="hint">在 EasyRead 界面中按需浏览和阅读 QiReader 订阅文章，默认不下载到文献库，也不占用存储空间；遇到值得精读的内容时，可随时一键保存到文献库或发起双语翻译。</p>
     </header>
@@ -182,6 +182,7 @@
   <main class="qr-reader-pane" id="qrReaderPane" aria-label="文章阅读区">
     <header class="qr-reader-bar" id="qrReaderBar" hidden>
       <div class="qr-reader-bar-group">
+        <button type="button" class="btn sm line qr-mobile-back" id="qrMobileBackBtn">← 列表</button>
         <button type="button" class="btn sm" id="qrZenBtn" title="专注阅读（Z）" aria-pressed="false">专注阅读</button>
         <button type="button" class="btn sm" id="qrPrevBtn" title="上一篇（K）">上一篇</button>
         <button type="button" class="btn sm" id="qrNextBtn" title="下一篇（J）">下一篇</button>
@@ -191,9 +192,6 @@
         <button type="button" class="btn sm" id="qrReadToggleBtn" title="切换已读状态（M）">标为未读</button>
         <button type="button" class="btn sm" id="qrReadLaterToggleBtn" title="加入或取消稍后读（L）">稍后读</button>
         <button type="button" class="btn sm" id="qrFullTextBtn" title="抓取原网页全文（F）">抓取全文</button>
-        <button type="button" class="btn sm line" id="qrSaveBtn" title="将本文快照保存到 EasyRead 文献库（S）">保存到文献库</button>
-        <button type="button" class="btn sm accent" id="qrSaveTranslateBtn" title="保存到文献库并启动 AI 双语翻译">保存并翻译</button>
-        <a class="btn sm accent" id="qrOpenSavedLink" href="#" hidden>打开深度阅读</a>
         <a class="btn sm" id="qrOriginalLink" href="#" target="_blank" rel="noopener noreferrer" title="在新标签打开原网页（V）">原网页</a>
       </div>
     </header>
@@ -214,16 +212,14 @@
             <span class="qr-fulltext-pill" id="qrArticleFullTextPill" hidden>全文模式</span>
           </div>
           <h1 class="qr-article-title" id="qrArticleTitle"></h1>
+          <div class="qr-article-top-actions">
+            <button type="button" class="btn sm line" id="qrSaveBtn" title="将本文快照保存到 EasyRead 文献库（S）">保存到文献库</button>
+            <button type="button" class="btn sm accent" id="qrSaveTranslateBtn" title="保存到文献库并启动 AI 双语翻译">保存并翻译</button>
+            <a class="btn sm accent" id="qrOpenSavedLink" href="#" hidden>在 EasyRead 阅读器中打开</a>
+          </div>
         </header>
         <div class="qr-article-attachments" id="qrArticleAttachments" hidden></div>
         <div class="qr-article-body" id="qrArticleBody"></div>
-        <footer class="qr-article-foot">
-          <div class="qr-foot-actions">
-            <button type="button" class="btn line" id="qrFootSaveBtn">保存到文献库</button>
-            <button type="button" class="btn accent" id="qrFootTranslateBtn">保存并翻译</button>
-            <a class="btn accent" id="qrFootOpenLink" href="#" hidden>在 EasyRead 阅读器中打开</a>
-          </div>
-        </footer>
       </article>
     </div>
   </main>

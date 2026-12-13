@@ -17,7 +17,7 @@ class PwaHTTPTests(unittest.TestCase):
     login = AccessHTTPTest.login
 
     def test_public_install_routes_have_no_private_data(self):
-        for path in ('/manifest.webmanifest', '/sw.js', '/pwa/shell/library', '/pwa/shell/reader', '/web/pwa/icon-180.png', '/web/pwa/icon-192.png', '/web/pwa/icon-512.png', '/web/js/common/pwa-window.js', '/web/css/pwa.css'):
+        for path in ('/manifest.webmanifest', '/sw.js', '/pwa/shell/library', '/pwa/shell/reader', '/pwa/shell/qireader', '/pwa/shell/tabs', '/web/pwa/icon-180.png', '/web/pwa/icon-192.png', '/web/pwa/icon-512.png', '/web/js/common/pwa-window.js', '/web/css/pwa.css'):
             status, headers, body = self.request('GET', path)
             self.assertEqual(status, 200, path)
             self.assertNotIn(self.app.token.encode(), body)
@@ -56,6 +56,8 @@ class PwaHTTPTests(unittest.TestCase):
         self.assertNotIn('/*PWA_CONFIG*/', script)
         self.assertNotIn('skipWaiting', script)
         self.assertIn('X-EasyRead-Web-Build', script)
+        self.assertIn('/pwa/shell/qireader', script)
+        self.assertIn('/pwa/shell/tabs', script)
 
     def test_scope_is_persistent_and_private_pages_have_build_validator(self):
         cookie = self.login()

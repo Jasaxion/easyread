@@ -5,9 +5,15 @@ window.PR = window.PR || {};
 
   const PREFS_KEY = "easyread-qireader-prefs";
   const SNAP_KEY = "easyread-qireader-snap";
+  const IDB_NAME = "easyread-qireader-cache";
   const MAX_RSS_CACHE = 600;
   const MAX_FULLTEXT_CACHE = 120;
   const MAX_STREAM_CACHE = 50;
+  const MAX_PERSIST_STREAMS = 16;
+  const MAX_PERSIST_STREAM_ENTRIES = 60;
+  const MAX_PERSIST_BODIES = 40;
+  const MAX_PERSIST_SINGLE_BODY_BYTES = 120 * 1024;
+  const MAX_PERSIST_BODY_BYTES = 2 * 1024 * 1024;
   const DEFAULT_PREFS = {
     fontSize: 17,
     lineHeight: 1.8,
@@ -19,7 +25,166 @@ window.PR = window.PR || {};
     collapsedFolders: {},
   };
 
-  function createController() {
+  function createRecentCache(backend) {
+    let opening = null;
+    const hasIdb = Boolean(backend) || typeof indexedDB !== "undefined";
+    const utf8Bytes = (text) => {
+      const s = String(text || "");
+      if (typeof Blob !== "undefined") return new Blob([s]).size;
+      return s.length * 2;
+    };
+    const compactEntry = (e) => ({
+      id: e.id,
+      title: e.title || "",
+      summary: String(e.summary || "").slice(0, 220),
+      url: e.url || "",
+      author: e.author || "",
+      publishedAt: e.publishedAt || "",
+      crawledAt: e.crawledAt || "",
+      timestamp: e.timestamp || "",
+      unread: Boolean(e.unread),
+      tagIds: Array.isArray(e.tagIds) ? e.tagIds.slice(0, 8) : [],
+      isSaved: Boolean(e.isSaved),
+      subscriptionId: e.subscriptionId || "",
+      feedId: e.feedId || "",
+      feedTitle: e.feedTitle || "",
+      savedPaperId: e.savedPaperId || "",
+      attachments: [],
+    });
+
+    function openDb() {
+      if (backend) return Promise.resolve(backend);
+      if (typeof indexedDB === "undefined") return Promise.resolve(null);
+      if (!opening) {
+        opening = new Promise((resolve) => {
+          try {
+            const req = indexedDB.open(IDB_NAME, 1);
+            req.onupgradeneeded = () => {
+              const db = req.result;
+              if (!db.objectStoreNames.contains("streams")) db.createObjectStore("streams", { keyPath: "key" });
+              if (!db.objectStoreNames.contains("bodies")) db.createObjectStore("bodies", { keyPath: "id" });
+            };
+            req.onsuccess = () => resolve(req.result);
+            req.onerror = () => { opening = null; resolve(null); };
+          } catch (_) {
+            opening = null;
+            resolve(null);
+          }
+        });
+      }
+      return opening;
+    }
+
+    async function run(storeName, mode, fn) {
+      if (!hasIdb) return null;
+      const db = await openDb();
+      if (!db) return null;
+      if (backend) return fn(backend[storeName]);
+      return new Promise((resolve) => {
+        try {
+          const tx = db.transaction(storeName, mode);
+          const req = fn(tx.objectStore(storeName));
+          tx.oncomplete = () => resolve(req && "result" in req ? req.result : null);
+          tx.onerror = tx.onabort = () => resolve(null);
+        } catch (_) {
+          resolve(null);
+        }
+      });
+    }
+
+    async function getAll(storeName) {
+      if (backend) return Array.from(backend[storeName].values());
+      const res = await run(storeName, "readonly", (s) => s.getAll());
+      return Array.isArray(res) ? res : [];
+    }
+
+    async function getOne(storeName, key) {
+      if (backend) return backend[storeName].get(key) || null;
+      return (await run(storeName, "readonly", (s) => s.get(key))) || null;
+    }
+
+    async function putOne(storeName, record) {
+      if (backend) {
+        backend[storeName].set(storeName === "streams" ? record.key : record.id, record);
+        return;
+      }
+      await run(storeName, "readwrite", (s) => s.put(record));
+    }
+
+    async function delOne(storeName, key) {
+      if (backend) {
+        backend[storeName].delete(key);
+        return;
+      }
+      await run(storeName, "readwrite", (s) => s.delete(key));
+    }
+
+    async function getStream(key) {
+      const rec = await getOne("streams", key);
+      if (!rec || !Array.isArray(rec.entries)) return null;
+      return { entries: rec.entries.slice(), end: Boolean(rec.end), at: rec.at || 0 };
+    }
+
+    async function putStream(key, entries, end) {
+      if (!hasIdb || !key || !Array.isArray(entries)) return;
+      const sliced = entries.slice(0, MAX_PERSIST_STREAM_ENTRIES).map(compactEntry);
+      const record = {
+        key,
+        at: Date.now(),
+        end: Boolean(end) && entries.length <= MAX_PERSIST_STREAM_ENTRIES,
+        entries: sliced,
+      };
+      await putOne("streams", record);
+      const all = await getAll("streams");
+      if (all.length > MAX_PERSIST_STREAMS) {
+        all.sort((a, b) => (a.at || 0) - (b.at || 0));
+        for (const stale of all.slice(0, all.length - MAX_PERSIST_STREAMS)) {
+          await delOne("streams", stale.key);
+        }
+      }
+    }
+
+    async function getBody(entryId) {
+      const rec = await getOne("bodies", entryId);
+      return rec && typeof rec.html === "string" ? rec.html : null;
+    }
+
+    async function putBody(entryId, html) {
+      if (!hasIdb || !entryId || typeof html !== "string" || !html) return;
+      const bytes = utf8Bytes(html);
+      if (bytes > MAX_PERSIST_SINGLE_BODY_BYTES) return;
+      await putOne("bodies", { id: entryId, at: Date.now(), bytes, html });
+      const all = await getAll("bodies");
+      let totalBytes = all.reduce((sum, r) => sum + (Number(r.bytes) || 0), 0);
+      if (all.length > MAX_PERSIST_BODIES || totalBytes > MAX_PERSIST_BODY_BYTES) {
+        all.sort((a, b) => (a.at || 0) - (b.at || 0));
+        let count = all.length;
+        for (const stale of all) {
+          if (count <= MAX_PERSIST_BODIES && totalBytes <= MAX_PERSIST_BODY_BYTES) break;
+          if (stale.id === entryId) continue;
+          await delOne("bodies", stale.id);
+          count--;
+          totalBytes -= Number(stale.bytes) || 0;
+        }
+      }
+    }
+
+    async function clear() {
+      if (!hasIdb) return;
+      if (backend) {
+        backend.streams.clear();
+        backend.bodies.clear();
+        return;
+      }
+      await run("streams", "readwrite", (s) => s.clear());
+      await run("bodies", "readwrite", (s) => s.clear());
+    }
+
+    return { getStream, putStream, getBody, putBody, clear };
+  }
+
+  function createController(opts) {
+    const recentCache = opts?.recentCache || createRecentCache();
     const state = {
       connected: false,
       host: "https://www.qireader.com.cn",
@@ -570,7 +735,7 @@ window.PR = window.PR || {};
       return streamId + "|" + (unreadOnly && !streamId.startsWith("tag-") ? "1" : "0") + "|" + String(order || 0);
     }
 
-    function fetchEntriesBatch(streamId, entriesBatch) {
+    function fetchEntriesBatch(streamId, entriesBatch, persistBodies) {
       if (!streamId || !Array.isArray(entriesBatch) || !entriesBatch.length) return Promise.resolve();
       const missing = [];
       const seen = new Set();
@@ -594,6 +759,7 @@ window.PR = window.PR || {};
         for (const [eid, html] of Object.entries(contents)) {
           if (typeof html === "string") {
             lruSet(state.rssHtmlById, eid, html, MAX_RSS_CACHE);
+            if (persistBodies) void recentCache.putBody(eid, html);
             if (state.selectedEntryId === eid) activeUpdated = true;
           }
         }
@@ -655,7 +821,7 @@ window.PR = window.PR || {};
         prefetchQueue.push(e);
         prefetchQueuedIds.add(e.id);
       }
-      const firstPromise = fetchEntriesBatch(streamId, urgent);
+      const firstPromise = fetchEntriesBatch(streamId, urgent, true);
       if (rest.length) {
         void firstPromise.finally(() => pumpPrefetchQueue(streamId));
       }
@@ -687,20 +853,32 @@ window.PR = window.PR || {};
       renderReader();
       updateStreamControls();
 
+      const cacheKey = streamCacheKey(streamId, state.unreadOnly, state.order);
       if (preloaded && preloaded.id === streamId && Array.isArray(preloaded.entries)) {
         state.entries = preloaded.entries.slice();
         state.end = Boolean(preloaded.end);
-        lruSet(state.streamCache, streamCacheKey(streamId, state.unreadOnly, state.order), {
+        lruSet(state.streamCache, cacheKey, {
           entries: state.entries.slice(),
           end: state.end,
         }, MAX_STREAM_CACHE);
+        void recentCache.putStream(cacheKey, state.entries, state.end);
         updateStreamControls();
         renderEntryList();
         prefetchContents(streamId, state.entries);
         return;
       }
 
-      const cached = state.streamCache.get(streamCacheKey(streamId, state.unreadOnly, state.order));
+      let cached = state.streamCache.get(cacheKey);
+      if (!cached) {
+        cached = await recentCache.getStream(cacheKey);
+        if (cached && state.activeStreamId === streamId) {
+          lruSet(state.streamCache, cacheKey, {
+            entries: cached.entries.slice(),
+            end: cached.end,
+          }, MAX_STREAM_CACHE);
+        }
+      }
+      if (state.activeStreamId !== streamId) return;
       if (cached) {
         state.entries = cached.entries.slice();
         state.end = cached.end;
@@ -761,16 +939,22 @@ window.PR = window.PR || {};
           state.entries = incoming.map((item) => applyLocalEntryState(item, null));
           state.end = Boolean(data.end);
         }
-        lruSet(state.streamCache, streamCacheKey(targetStreamId, targetUnread, targetOrder), {
+        const cacheKey = streamCacheKey(targetStreamId, targetUnread, targetOrder);
+        lruSet(state.streamCache, cacheKey, {
           entries: state.entries.slice(),
           end: state.end,
         }, MAX_STREAM_CACHE);
+        void recentCache.putStream(cacheKey, state.entries, state.end);
         if (countsData && countsData.unreadCounts) applyUnreadCounts(countsData.unreadCounts);
         prefetchContents(targetStreamId, incoming);
       } catch (err) {
         if (reqId !== state.streamReqSeq) return;
         if (handleAuthError(err)) return;
-        showAlert(err.message);
+        if (isSilent && state.entries.length) {
+          showAlert(PR.t("当前处于离线模式，正在显示本机缓存的最近列表"));
+        } else {
+          showAlert(err.message);
+        }
       } finally {
         if (append) {
           state.loadingMore = false;
@@ -806,22 +990,15 @@ window.PR = window.PR || {};
       const hasSaved = Boolean(entry.savedPaperId);
       const savedUrl = hasSaved ? "/read/" + encodeURIComponent(entry.savedPaperId) : "#";
       const openLink = $("#qrOpenSavedLink");
-      const footOpen = $("#qrFootOpenLink");
       if (openLink) {
         openLink.hidden = !hasSaved;
         openLink.href = savedUrl;
-      }
-      if (footOpen) {
-        footOpen.hidden = !hasSaved;
-        footOpen.href = savedUrl;
       }
       const savedPill = $("#qrArticleSavedPill");
       if (savedPill) savedPill.hidden = !hasSaved;
 
       const saveBtn = $("#qrSaveBtn");
-      const footSave = $("#qrFootSaveBtn");
       if (saveBtn) saveBtn.textContent = hasSaved ? PR.t("已在文献库") : PR.t("保存到文献库");
-      if (footSave) footSave.textContent = hasSaved ? PR.t("已在文献库") : PR.t("保存到文献库");
 
       const ftPill = $("#qrArticleFullTextPill");
       if (ftPill) ftPill.hidden = !state.showingFullText;
@@ -915,6 +1092,13 @@ window.PR = window.PR || {};
       if (ahead.length) void fetchEntriesBatch(state.activeStreamId, ahead);
 
       if (!state.rssHtmlById.has(entryId)) {
+        const persistedHtml = await recentCache.getBody(entryId);
+        if (typeof persistedHtml === "string") {
+          lruSet(state.rssHtmlById, entryId, persistedHtml, MAX_RSS_CACHE);
+          if (state.selectedEntryId === entryId && !state.showingFullText) renderReader();
+        }
+      }
+      if (!state.rssHtmlById.has(entryId)) {
         const pending = inflightEntries.get(entryId);
         if (pending) await pending;
       }
@@ -926,7 +1110,9 @@ window.PR = window.PR || {};
             url: entry.url || "",
           });
           const data = await PR.api("/api/qireader/entry?" + qs.toString());
-          lruSet(state.rssHtmlById, entryId, data.html || "", MAX_RSS_CACHE);
+          const html = data.html || "";
+          lruSet(state.rssHtmlById, entryId, html, MAX_RSS_CACHE);
+          if (html) void recentCache.putBody(entryId, html);
           if (data.savedPaperId) entry.savedPaperId = data.savedPaperId;
           if (state.selectedEntryId === entryId) {
             renderReader();
@@ -940,6 +1126,9 @@ window.PR = window.PR || {};
             PR.toast(err.message);
           }
         }
+      } else {
+        const html = state.rssHtmlById.get(entryId);
+        if (html) void recentCache.putBody(entryId, html);
       }
     }
 
@@ -1151,6 +1340,7 @@ window.PR = window.PR || {};
 
     function clearBootstrapSnapshot() {
       try { PR.ls.set(SNAP_KEY, null); } catch (_) { /* ignore */ }
+      void recentCache.clear();
     }
 
     function saveBootstrapSnapshot(data) {
@@ -1453,6 +1643,9 @@ window.PR = window.PR || {};
       });
       $("#qrLogoutBtn")?.addEventListener("click", () => void doLogout());
 
+      $("#qrMobileBackBtn")?.addEventListener("click", () => {
+        $("#qrWorkspaceView")?.classList.remove("qr-mobile-reading");
+      });
       $("#qrZenBtn")?.addEventListener("click", toggleZen);
       $("#qrPrevBtn")?.addEventListener("click", () => stepEntry(-1));
       $("#qrNextBtn")?.addEventListener("click", () => stepEntry(1));
@@ -1466,9 +1659,7 @@ window.PR = window.PR || {};
       });
       $("#qrFullTextBtn")?.addEventListener("click", () => void toggleFullText());
       $("#qrSaveBtn")?.addEventListener("click", () => void saveCurrentEntry(false));
-      $("#qrFootSaveBtn")?.addEventListener("click", () => void saveCurrentEntry(false));
       $("#qrSaveTranslateBtn")?.addEventListener("click", () => void saveCurrentEntry(true));
-      $("#qrFootTranslateBtn")?.addEventListener("click", () => void saveCurrentEntry(true));
 
       $("#qrNavToggle")?.addEventListener("click", toggleFeedsPane);
       $("#qrListToggleBtn")?.addEventListener("click", toggleListPane);
@@ -1572,20 +1763,31 @@ window.PR = window.PR || {};
       });
     }
 
+    function ensureServiceWorker() {
+      if (typeof window === "undefined" || !window.isSecureContext) return;
+      const sw = typeof navigator !== "undefined" ? navigator.serviceWorker : null;
+      if (!sw || sw.controller) return;
+      const register = () => { sw.register("/sw.js", { scope: "/", updateViaCache: "none" }).catch(() => {}); };
+      if (document.readyState === "complete") register();
+      else window.addEventListener?.("load", register, { once: true });
+    }
+
     async function init() {
       applyTypography();
       bindEvents();
+      ensureServiceWorker();
       const hydrated = hydrateFromSnapshot();
       try {
         await loadBootstrap(true, { silent: hydrated });
       } catch (err) {
         if (!hydrated) showAuthView(err.message);
-        else showAlert(err.message);
+        else showAlert(PR.t("当前处于离线模式，正在显示本机缓存的最近列表"));
       }
     }
 
     return {
       state,
+      recentCache,
       init,
       submitLogin,
       submitCookieLogin,
@@ -1604,6 +1806,7 @@ window.PR = window.PR || {};
     };
   }
 
+  PR.createQiReaderRecentCache = createRecentCache;
   PR.createQiReaderController = createController;
   if (!window.__QR_NO_AUTO_INIT__) {
     const controller = createController();
