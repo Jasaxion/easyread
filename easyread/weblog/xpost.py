@@ -26,9 +26,11 @@ X_HOSTS = frozenset({
 
 _RESERVED_USERS = frozenset({"i", "web", "intent", "home", "explore", "search"})
 _STATUS_DIRECT_RE = re.compile(r"^/(?:i/(?:web/)?)?status(?:es)?/(\d+)(?:/.*)?$", re.I)
-_STATUS_USER_RE = re.compile(r"^/([A-Za-z0-9_]{1,30})/status(?:es)?/(\d+)(?:/.*)?$", re.I)
-_ARTICLE_ONLY_RE = re.compile(r"^/(?:i|[A-Za-z0-9_]{1,30})/articles?/(\d+)(?:/.*)?$", re.I)
-_ARTICLE_LINK_RE = re.compile(r"https?://(?:www\.|mobile\.)?(?:x|twitter)\.com/i/articles?/\d+\S*", re.I)
+_ARTICLE_ONLY_RE = re.compile(r"^/i/articles?/(\d+)(?:/.*)?$", re.I)
+_STATUS_USER_RE = re.compile(r"^/([A-Za-z0-9_]{1,30})/(?:status(?:es)?|articles?)/(\d+)(?:/.*)?$", re.I)
+_ARTICLE_LINK_RE = re.compile(r"https?://(?:www\.|mobile\.)?(?:x|twitter)\.com/(?:i|[A-Za-z0-9_]{1,30})/(?:articles?|status(?:es)?)/\d+\S*", re.I)
+_TRAILING_TCO_RE = re.compile(r"(?:\s*https?://t\.co/[A-Za-z0-9]+)+\s*$", re.I)
+_IMPLICIT_HEADING_RE = re.compile(r"^(?:[一二三四五六七八九十百]+[、.．]|第[一二三四五六七八九十百\d]+[章节部分篇][：:、\s])\s*\S")
 _URL_RE = re.compile(r"https?://[^\s<>\"']+", re.I)
 _FENCED_CODE_RE = re.compile(r"^\s*```[^\n]*\n(.*?)\n```\s*$", re.S)
 
@@ -43,34 +45,80 @@ _STYLE_ORDER = (
 _SUPPORTED_STYLES = frozenset(name for name, _ in _STYLE_ORDER)
 
 _PAGE_CSS = """
+:root {
+  color-scheme: light;
+  --x-bg: #fbfaf6;
+  --x-surface: #f3efe6;
+  --x-ink: #23211d;
+  --x-ink-2: #5a554c;
+  --x-ink-3: #8c8579;
+  --x-rule: #e2dcd0;
+  --x-accent: #2d6173;
+  --x-code-bg: #1e1d1a;
+  --x-code-ink: #ece7dc;
+  --x-inline-code-bg: #ece7dc;
+}
+:root[data-easyread-theme="dark"] {
+  color-scheme: dark;
+  --x-bg: #1a1917;
+  --x-surface: #23221f;
+  --x-ink: #ddd7cb;
+  --x-ink-2: #b2aa9c;
+  --x-ink-3: #7d766b;
+  --x-rule: #33312d;
+  --x-accent: #86b8c9;
+  --x-code-bg: #121110;
+  --x-code-ink: #ddd7cb;
+  --x-inline-code-bg: #2c2a26;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-easyread-theme="light"]) {
+    color-scheme: dark;
+    --x-bg: #1a1917;
+    --x-surface: #23221f;
+    --x-ink: #ddd7cb;
+    --x-ink-2: #b2aa9c;
+    --x-ink-3: #7d766b;
+    --x-rule: #33312d;
+    --x-accent: #86b8c9;
+    --x-code-bg: #121110;
+    --x-code-ink: #ddd7cb;
+    --x-inline-code-bg: #2c2a26;
+  }
+}
+html {
+  background: var(--x-bg);
+}
 body {
-  max-width: 720px;
+  max-width: var(--er-measure, 40em);
   margin: 0 auto;
-  padding: 32px 24px 72px;
-  color: #0f1419;
-  background: #ffffff;
-  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif;
-  font-size: 17px;
-  line-height: 1.75;
+  padding: 36px 24px 80px;
+  color: var(--x-ink);
+  background: var(--x-bg);
+  font-family: var(--er-font, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Noto Sans SC", "Microsoft YaHei", sans-serif);
+  font-size: var(--er-fs, 18px);
+  line-height: var(--er-lh, 1.82);
   -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
 }
 article h1.x-title {
-  font-size: 28px;
+  font-size: 1.62em;
   line-height: 1.32;
-  font-weight: 800;
+  font-weight: 700;
   margin: 0 0 18px;
   letter-spacing: -0.01em;
+  color: var(--x-ink);
 }
 .x-header {
   display: flex;
   align-items: center;
   gap: 12px;
-  margin-bottom: 22px;
+  margin-bottom: 24px;
   padding-bottom: 16px;
-  border-bottom: 1px solid #eff3f4;
-  font-size: 14px;
-  line-height: 1.45;
-  color: #536471;
+  border-bottom: 1px solid var(--x-rule);
+  font-size: 0.8em;
+  line-height: 1.5;
+  color: var(--x-ink-2);
 }
 .x-avatar {
   width: 40px;
@@ -78,6 +126,7 @@ article h1.x-title {
   border-radius: 9999px;
   object-fit: cover;
   flex-shrink: 0;
+  border: 1px solid var(--x-rule);
 }
 .x-author-meta {
   display: flex;
@@ -87,84 +136,97 @@ article h1.x-title {
 }
 .x-author-name {
   font-weight: 700;
-  color: #0f1419;
+  color: var(--x-ink);
 }
 .x-cover {
-  margin: 0 0 24px;
+  margin: 0 0 26px;
 }
 article figure {
-  margin: 22px 0;
+  margin: 24px 0;
 }
 article figure img {
   display: block;
   max-width: 100%;
   width: 100%;
   height: auto;
-  border-radius: 12px;
+  border-radius: 10px;
+  border: 1px solid var(--x-rule);
+  cursor: zoom-in;
 }
 article figcaption {
   margin-top: 8px;
-  font-size: 13px;
-  color: #536471;
+  font-size: 0.78em;
+  color: var(--x-ink-3);
   text-align: center;
 }
 article h2 {
-  font-size: 22px;
+  font-size: 1.28em;
   line-height: 1.4;
   font-weight: 700;
-  margin: 32px 0 14px;
+  margin: 2em 0 0.75em;
+  color: var(--x-ink);
 }
 article h3 {
-  font-size: 19px;
+  font-size: 1.12em;
   line-height: 1.45;
   font-weight: 700;
-  margin: 26px 0 10px;
+  margin: 1.6em 0 0.55em;
+  color: var(--x-ink);
 }
 article h4 {
-  font-size: 17px;
+  font-size: 1.02em;
   line-height: 1.5;
   font-weight: 700;
-  margin: 22px 0 8px;
+  margin: 1.3em 0 0.45em;
+  color: var(--x-ink);
 }
 article p {
-  margin: 0 0 16px;
+  margin: 0 0 1em;
   word-break: break-word;
 }
+article p.x-list-note {
+  padding-left: 1.5em;
+  color: var(--x-ink-2);
+}
 article ul, article ol {
-  margin: 0 0 18px;
-  padding-left: 24px;
+  margin: 0 0 1.05em;
+  padding-left: 1.5em;
 }
 article li {
-  margin: 0 0 8px;
+  margin: 0 0 0.5em;
 }
 article blockquote {
-  margin: 20px 0;
-  padding: 10px 18px;
-  border-left: 4px solid #1d9bf0;
-  background: #f7f9f9;
-  color: #273340;
+  margin: 1.25em 0;
+  padding: 12px 18px;
+  border-left: 3.5px solid var(--x-accent);
+  background: var(--x-surface);
+  color: var(--x-ink-2);
   border-radius: 0 8px 8px 0;
 }
 article blockquote.x-lead {
-  border-left-color: #536471;
+  border-left-color: var(--x-ink-3);
+  font-size: 0.94em;
+}
+article blockquote p {
+  margin: 0 0 0.55em;
 }
 article blockquote p:last-child {
   margin-bottom: 0;
 }
 article pre {
-  margin: 18px 0;
+  margin: 1.15em 0;
   padding: 14px 16px;
-  background: #0f1419;
-  color: #e7e9ea;
+  background: var(--x-code-bg);
+  color: var(--x-code-ink);
   border-radius: 10px;
   overflow-x: auto;
-  font-size: 14px;
-  line-height: 1.55;
+  font-size: 0.82em;
+  line-height: 1.58;
 }
 article code {
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: 0.92em;
-  background: #eff3f4;
+  font-size: 0.9em;
+  background: var(--x-inline-code-bg);
   padding: 2px 5px;
   border-radius: 4px;
 }
@@ -175,39 +237,45 @@ article pre code {
 }
 article hr {
   border: 0;
-  border-top: 1px solid #eff3f4;
-  margin: 28px 0;
+  border-top: 1px solid var(--x-rule);
+  margin: 1.8em 0;
 }
 article a {
-  color: #1d9bf0;
+  color: var(--x-accent);
   text-decoration: none;
 }
 article a:hover {
   text-decoration: underline;
 }
 .x-embed-card {
-  margin: 18px 0;
+  margin: 1.2em 0;
   padding: 14px 16px;
-  border: 1px solid #cfd9de;
+  border: 1px solid var(--x-rule);
   border-radius: 12px;
-  background: #ffffff;
-  font-size: 14px;
-  line-height: 1.55;
-  color: #536471;
+  background: var(--x-surface);
+  font-size: 0.84em;
+  line-height: 1.58;
+  color: var(--x-ink-2);
 }
 .x-embed-author {
   font-weight: 700;
-  color: #0f1419;
+  color: var(--x-ink);
   margin-bottom: 6px;
 }
 .x-embed-body {
-  color: #0f1419;
+  color: var(--x-ink);
   margin: 0 0 8px;
   white-space: pre-wrap;
   word-break: break-word;
 }
 .x-embed-link {
-  font-size: 13px;
+  font-size: 0.92em;
+  word-break: break-all;
+}
+@media (max-width: 640px) {
+  body {
+    padding: 22px 16px 64px;
+  }
 }
 """.strip()
 
@@ -235,13 +303,17 @@ def parse_url(url: str) -> tuple[str, str | None, str] | None:
     m = _STATUS_DIRECT_RE.match(path)
     if m:
         return ("status", None, m.group(1))
-    m = _STATUS_USER_RE.match(path)
-    if m:
-        user = m.group(1)
-        return ("status", None if user.lower() in _RESERVED_USERS else user, m.group(2))
     m = _ARTICLE_ONLY_RE.match(path)
     if m:
         return ("article_only", None, m.group(1))
+    m = _STATUS_USER_RE.match(path)
+    if m:
+        user = m.group(1)
+        if user.lower() in _RESERVED_USERS:
+            if "/article" in path.lower():
+                return ("article_only", None, m.group(2))
+            return ("status", None, m.group(2))
+        return ("status", user, m.group(2))
     return ("unsupported", None, "")
 
 
@@ -548,6 +620,44 @@ def _render_header(title: str, author_name: str, handle: str, avatar_url: str, d
     return "".join(parts)
 
 
+def _is_implicit_heading(text: str, block: dict) -> bool:
+    if str(block.get("type") or "unstyled") != "unstyled":
+        return False
+    if block.get("entityRanges") or "\n" in text:
+        return False
+    stripped = text.strip()
+    if not (3 <= len(stripped) <= 48):
+        return False
+    if stripped.endswith(("。", "；", ";", "，", ",")):
+        return False
+    return bool(_IMPLICIT_HEADING_RE.match(stripped))
+
+
+def _block_has_divider(block: dict, entity_map: dict[str, dict]) -> bool:
+    for er in block.get("entityRanges") or []:
+        if not isinstance(er, dict):
+            continue
+        ent = entity_map.get(str(er.get("key")))
+        if ent and str(ent.get("type") or "").upper() == "DIVIDER":
+            return True
+    return False
+
+
+def _ordered_list_continues(blocks: list[dict], start_idx: int, entity_map: dict[str, dict]) -> bool:
+    for nxt in blocks[start_idx + 1 : start_idx + 4]:
+        ntype = str(nxt.get("type") or "unstyled")
+        ntext = str(nxt.get("text") or "")
+        if ntype == "ordered-list-item":
+            return True
+        if ntype in ("unordered-list-item", "header-one", "header-two", "header-three", "header-four", "header-five", "header-six"):
+            return False
+        if ntype == "atomic" and _block_has_divider(nxt, entity_map):
+            return False
+        if _is_implicit_heading(ntext, nxt):
+            return False
+    return False
+
+
 def _article_body_parts(tweet: dict, article: dict, source_url: str, embeds: dict[str, dict]) -> tuple[str, str, list[str]]:
     content = article.get("content") or {}
     blocks = [b for b in (content.get("blocks") or []) if isinstance(b, dict)]
@@ -571,17 +681,19 @@ def _article_body_parts(tweet: dict, article: dict, source_url: str, embeds: dic
 
     body: list[str] = []
     if cover_url:
-        body.append(f'<figure class="x-cover"><img src="{html.escape(cover_url, quote=True)}" alt="{html.escape(title, quote=True)}"></figure>')
+        body.append(f'<figure class="x-cover"><img src="{html.escape(cover_url, quote=True)}" alt=""></figure>')
 
-    lead_raw = _ARTICLE_LINK_RE.sub("", str(tweet.get("text") or "")).strip()
+    lead_raw = _TRAILING_TCO_RE.sub("", _ARTICLE_LINK_RE.sub("", str(tweet.get("text") or ""))).strip()
     if lead_raw and lead_raw != title:
-        lead_paras = [p.strip() for p in re.split(r"\n\s*\n", lead_raw) if p.strip()]
-        if lead_paras:
-            lead_html = "".join(f"<p>{_autolink_text(p)}</p>" for p in lead_paras)
+        lead_lines = [line.strip() for line in lead_raw.splitlines() if line.strip()]
+        if lead_lines:
+            lead_html = "".join(f"<p>{_autolink_text(line)}</p>" for line in lead_lines)
             body.append(f'<blockquote class="x-lead">{lead_html}</blockquote>')
 
     open_list: str | None = None
     code_lines: list[str] = []
+    ol_next = 1
+    ol_gap = 0
 
     def flush_list():
         nonlocal open_list
@@ -603,6 +715,8 @@ def _article_body_parts(tweet: dict, article: dict, source_url: str, embeds: dic
 
         if btype == "unordered-list-item":
             flush_code()
+            ol_next = 1
+            ol_gap = 0
             if open_list != "ul":
                 flush_list()
                 body.append("<ul>")
@@ -614,9 +728,11 @@ def _article_body_parts(tweet: dict, article: dict, source_url: str, embeds: dic
             flush_code()
             if open_list != "ol":
                 flush_list()
-                body.append("<ol>")
+                body.append(f'<ol start="{ol_next}">' if ol_next > 1 else "<ol>")
                 open_list = "ol"
             body.append(f"<li>{_render_inline(text, block, entity_map)}</li>")
+            ol_next += 1
+            ol_gap = 0
             continue
 
         if btype == "code-block":
@@ -628,23 +744,49 @@ def _article_body_parts(tweet: dict, article: dict, source_url: str, embeds: dic
         flush_code()
 
         if btype == "atomic":
+            if _block_has_divider(block, entity_map):
+                ol_next = 1
+                ol_gap = 0
             rendered = _render_atomic(block, entity_map, media_by_id, embeds, source_url)
             if rendered:
                 body.append(rendered)
         elif btype == "header-one":
+            ol_next = 1
+            ol_gap = 0
             if text.strip():
                 body.append(f"<h2>{_render_inline(text, block, entity_map)}</h2>")
         elif btype == "header-two":
+            ol_next = 1
+            ol_gap = 0
             if text.strip():
                 body.append(f"<h3>{_render_inline(text, block, entity_map)}</h3>")
         elif btype in ("header-three", "header-four", "header-five", "header-six"):
+            ol_next = 1
+            ol_gap = 0
             if text.strip():
                 body.append(f"<h4>{_render_inline(text, block, entity_map)}</h4>")
+        elif _is_implicit_heading(text, block):
+            ol_next = 1
+            ol_gap = 0
+            body.append(f"<h2>{_render_inline(text, block, entity_map)}</h2>")
         elif btype == "blockquote":
             if text.strip():
+                if ol_next > 1:
+                    ol_gap += 1
+                    if ol_gap > 3:
+                        ol_next = 1
+                        ol_gap = 0
                 body.append(f"<blockquote><p>{_render_inline(text, block, entity_map)}</p></blockquote>")
         else:
             if text.strip():
+                if ol_next > 1:
+                    ol_gap += 1
+                    if _ordered_list_continues(blocks, idx, entity_map):
+                        body.append(f'<p class="x-list-note">{_render_inline(text, block, entity_map)}</p>')
+                        continue
+                    if ol_gap > 3:
+                        ol_next = 1
+                        ol_gap = 0
                 body.append(f"<p>{_render_inline(text, block, entity_map)}</p>")
 
     flush_list()
@@ -678,10 +820,7 @@ def _post_body_parts(tweet: dict, source_url: str) -> tuple[str, str, list[str]]
 
     body: list[str] = []
     if body_text:
-        if re.search(r"\n\s*\n", body_text):
-            paras = [p.strip() for p in re.split(r"\n\s*\n", body_text) if p.strip()]
-        else:
-            paras = [p.strip() for p in body_text.splitlines() if p.strip()]
+        paras = [line.strip() for line in body_text.splitlines() if line.strip()]
         for para in paras:
             body.append(f"<p>{_autolink_text(para)}</p>")
 
@@ -742,7 +881,7 @@ def build_html(tweet: dict, source_url: str, *, embeds: dict[str, dict] | None =
     return (
         "<!doctype html><html><head>"
         + "".join(head)
-        + "</head><body><article>"
+        + '</head><body><article class="x-article" data-x-article="1">'
         + header_html
         + "".join(body_parts)
         + "</article></body></html>"
@@ -790,9 +929,9 @@ def fetch(url: str, *, progress=None, cancel=None) -> tuple[str, dict, list[dict
         raise ValueError("Not an X URL")
     kind, user, item_id = parsed
     if kind == "article_only":
-        raise ValueError(tr("请粘贴该 X 文章对应的推文链接（含 /status/ 编号），暂不支持单独的 /i/article/ 链接。"))
+        raise ValueError(tr("请粘贴带用户名的 X 文章或推文链接（含 /用户名/article/ 或 /status/ 编号），暂不支持单独的 /i/article/ 内部链接。"))
     if kind != "status":
-        raise ValueError(tr("暂只支持导入单条 X 推文或文章链接（形如 https://x.com/用户名/status/编号）。"))
+        raise ValueError(tr("暂只支持导入单条 X 推文或文章链接（形如 https://x.com/用户名/article/编号 或 https://x.com/用户名/status/编号）。"))
     if cancel is not None and cancel.is_set():
         raise CancelledError()
     if progress:

@@ -123,6 +123,9 @@ class XPostTest(unittest.TestCase):
     def test_url_parsing_and_canonical_dedup(self):
         variants = [
             "https://x.com/ChrisHKAI/status/2130989212077822130?a=_r2KaIXnHs_tJN4bVW0&s=19",
+            "https://x.com/ChrisHKAI/article/2130989212077822130",
+            "https://x.com/ChrisHKAI/articles/2130989212077822130?s=20",
+            "https://twitter.com/chrishkai/article/2130989212077822130?s=19",
             "https://twitter.com/chrishkai/status/2130989212077822130",
             "https://mobile.x.com/ChrisHKAI/status/2130989212077822130/photo/1",
             "https://x.com/i/status/2130989212077822130",
@@ -132,6 +135,7 @@ class XPostTest(unittest.TestCase):
         for url in variants:
             self.assertTrue(xpost.is_x_url(url), url)
             self.assertEqual(snapshot.canonical_url(url), "https://x.com/i/status/2130989212077822130", url)
+        self.assertEqual(xpost.parse_url("https://x.com/ChrisHKAI/article/2130989212077822130"), ("status", "ChrisHKAI", "2130989212077822130"))
         self.assertEqual(snapshot.canonical_url("https://example.com/blog?p=1#top"), "https://example.com/blog?p=1")
         self.assertEqual(xpost.parse_url("https://x.com/i/article/2130887533617889280"), ("article_only", None, "2130887533617889280"))
         self.assertEqual(xpost.parse_url("https://x.com/ChrisHKAI"), ("unsupported", None, ""))
@@ -179,7 +183,7 @@ class XPostTest(unittest.TestCase):
 
             ws.apply_reader_ops([{"op": "paper_note", "body": "keep my note"}])
             before_calls = len(calls)
-            dup, fresh2 = self.lib.import_reference("https://twitter.com/chrishkai/status/2130989212077822130?s=20", kind="auto")
+            dup, fresh2 = self.lib.import_reference("https://x.com/ChrisHKAI/article/2130989212077822130?s=20", kind="auto")
             self.assertFalse(fresh2)
             self.assertEqual(dup.id, ws.id)
             self.assertEqual(len(calls), before_calls)
@@ -228,11 +232,67 @@ class XPostTest(unittest.TestCase):
         # Figures match cover + inline image (2 figures), excluding 40x40 avatar
         figures = [b for b in paper["blocks"] if b["type"] == "figure"]
         self.assertEqual(len(figures), 2)
+        self.assertEqual(figures[0]["caption_en"], "")
         for fig in figures:
             self.assertTrue(fig["src"].startswith("figures/"))
             self.assertTrue((ws.root / fig["src"]).is_file())
         content_imgs = [img for img in doc.find_all("img") if not (str(img.get("width", "")).isdigit() and int(img["width"]) <= 150)]
         self.assertEqual(len(content_imgs), len(figures))
+        article_el = doc.select_one("article.x-article[data-x-article='1']")
+        self.assertIsNotNone(article_el)
+        self.assertIn('[data-easyread-theme="dark"]', source_html)
+
+    def test_article_url_implicit_headings_multiline_lead_and_continued_ordered_list(self):
+        payload = {
+            "code": 200,
+            "message": "OK",
+            "tweet": {
+                "id": "2127233446582091963",
+                "url": "https://x.com/ChrisHKAI/status/2127233446582091963",
+                "text": "第一行推荐语\n第二行补充说明 https://x.com/i/article/2127218354444447744 https://t.co/abc123",
+                "created_timestamp": 1796006950,
+                "author": {"name": "Chris", "screen_name": "ChrisHKAI"},
+                "article": {
+                    "id": "2127218354444447744",
+                    "created_at": "2026-11-30T02:49:10.000Z",
+                    "title": "独立思考测试长文",
+                    "content": {
+                        "blocks": [
+                            {"type": "unstyled", "text": "一、先立假设再行动", "inlineStyleRanges": [], "entityRanges": [], "data": {}},
+                            {"type": "ordered-list-item", "text": "第一问：是否先立假设？", "inlineStyleRanges": [], "entityRanges": [], "data": {}},
+                            {"type": "ordered-list-item", "text": "第二问：是辅助还是外包？", "inlineStyleRanges": [], "entityRanges": [], "data": {}},
+                            {"type": "unstyled", "text": "两条路都可以，只要自己清楚。", "inlineStyleRanges": [], "entityRanges": [], "data": {}},
+                            {"type": "ordered-list-item", "text": "第三问：什么前提会让结论翻车？", "inlineStyleRanges": [], "entityRanges": [], "data": {}},
+                            {"type": "unstyled", "text": "二、“反正过两年模型更强，我还费这劲干嘛？”", "inlineStyleRanges": [], "entityRanges": [], "data": {}},
+                            {"type": "ordered-list-item", "text": "新章节重新从 1 开始。", "inlineStyleRanges": [], "entityRanges": [], "data": {}},
+                            {"type": "unstyled", "text": "一、这是一句很长的普通正文句子，并且以句号结尾。", "inlineStyleRanges": [], "entityRanges": [], "data": {}},
+                        ],
+                        "entityMap": [],
+                    },
+                },
+            },
+        }
+
+        def fake_get(url, accept="*/*", timeout=60, limit=sources.MAX_PDF):
+            self.assertEqual(url, "https://api.fxtwitter.com/ChrisHKAI/status/2127233446582091963")
+            return json.dumps(payload).encode("utf-8"), "application/json", url
+
+        with patch.object(sources, "_get", side_effect=fake_get):
+            ws, fresh = self.lib.import_reference("https://x.com/ChrisHKAI/article/2127233446582091963", kind="auto")
+        self.assertTrue(fresh)
+        doc = BeautifulSoup((ws.root / "source.html").read_text(encoding="utf-8"), "html.parser")
+        lead_ps = [p.get_text() for p in doc.select("blockquote.x-lead p")]
+        self.assertEqual(lead_ps, ["第一行推荐语", "第二行补充说明"])
+        h2s = [h.get_text() for h in doc.find_all("h2")]
+        self.assertEqual(h2s, ["一、先立假设再行动", "二、“反正过两年模型更强，我还费这劲干嘛？”"])
+        ols = doc.find_all("ol")
+        self.assertEqual(len(ols), 3)
+        self.assertIsNone(ols[0].get("start"))
+        self.assertEqual(ols[1].get("start"), "3")
+        self.assertIsNone(ols[2].get("start"))
+        note = doc.select_one("p.x-list-note")
+        self.assertIsNotNone(note)
+        self.assertEqual(note.get_text(), "两条路都可以，只要自己清楚。")
 
     def test_short_note_tweet_with_photo_and_quote(self):
         payload = {

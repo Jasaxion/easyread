@@ -36,6 +36,15 @@
     [data-easyread-editor] button { cursor:pointer; border:1px solid #bbb; padding:4px 12px; border-radius:5px; background:#fff; color:#262622 }
     [data-easyread-document]::highlight(reader-find) { background:#f8e6a1 }
     [data-easyread-document]::highlight(reader-find-active) { background:#efad5b }
+    [data-easyread-document][data-easyread-theme="dark"] mark.hl { background:rgba(216,163,92,.32) }
+    [data-easyread-document][data-easyread-theme="dark"] mark.hl.c-green { background:rgba(126,181,118,.28) }
+    [data-easyread-document][data-easyread-theme="dark"] mark.hl.c-blue { background:rgba(110,160,214,.28) }
+    [data-easyread-document][data-easyread-theme="dark"] mark.hl.c-pink { background:rgba(232,108,104,.28) }
+    [data-easyread-document][data-easyread-theme="dark"] mark.hl.s-ul { background:transparent }
+    [data-easyread-document][data-easyread-theme="dark"] [data-easyread-pin] { border-color:#4b6770; color:#9ccad8; background:#232c2f }
+    [data-easyread-document][data-easyread-theme="dark"] [data-easyread-editor] { background:#22211e; color:#ddd7cb; border-color:#45423c }
+    [data-easyread-document][data-easyread-theme="dark"] [data-easyread-editor] textarea,
+    [data-easyread-document][data-easyread-theme="dark"] [data-easyread-editor] button { background:#1a1917; color:#ddd7cb; border-color:#45423c }
   `;
 
   PR.webRect = function (el) {
@@ -269,6 +278,10 @@
         return;
       }
       if (selection()?.toString()) return;
+      const zoomImg = e.target.closest("img[data-easyread-block]");
+      if (zoomImg && !zoomImg.closest("a[href]") && PR.openFigureZoom) {
+        e.preventDefault(); PR.openFigureZoom(zoomImg); return;
+      }
       const id = e.target.closest("[data-easyread-block]")?.dataset.easyreadBlock;
       if (id) PR.setCurrent(id);
       else { PR.setCurrent(null); PR.hidePopover(); }
@@ -296,6 +309,7 @@
     d.addEventListener("dragend", () => PR.endChatDrag?.());
     new ResizeObserver(() => resize()).observe(d.body);
     d.fonts?.ready.then(() => resize(true));
+    syncFrameAppearance();
   }
 
   // Do not overwrite or restore a saved position against the hidden PDF-style projection
@@ -319,6 +333,7 @@
   PR.toggleEn = function (id, force) {
     if (!nativeMode || !loaded || !isWeb()) return originalToggleEn(id, force);
     const host = hosts.get(id); if (host) host.classList.toggle("show-en", force);
+    syncFrameAppearance();
     updateText();
   };
   const originalReadingLanguage = PR.applyReadingLanguage;
@@ -379,6 +394,25 @@
     if (isWeb() && nativeMode) setLayout("reader");
     return !isWeb() || !nativeMode;
   };
+
+  function syncFrameAppearance() {
+    const d = doc();
+    if (!d?.querySelector?.("[data-x-article]")) return false;
+    const root = d.documentElement, hostRoot = document.documentElement;
+    if (!root?.dataset || !root?.style) return false;
+    const dark = hostRoot?.dataset?.theme === "dark";
+    root.dataset.easyreadTheme = dark ? "dark" : "light";
+    if (frame?.style) frame.style.backgroundColor = dark ? "#1a1917" : "#fbfaf6";
+    const p = PR.prefs || {};
+    if (p.fs) root.style.setProperty("--er-fs", p.fs + "px");
+    if (p.lh) root.style.setProperty("--er-lh", String(p.lh));
+    if (p.measure) root.style.setProperty("--er-measure", p.measure + "em");
+    const font = window.getComputedStyle?.(hostRoot)?.getPropertyValue?.("--reader-zh")?.trim();
+    if (font) root.style.setProperty("--er-font", font);
+    else if (p.font === "sans") root.style.setProperty("--er-font", 'var(--sans-zh, -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans SC", "Microsoft YaHei", sans-serif)');
+    else root.style.removeProperty("--er-font");
+    return true;
+  }
 
   function blockAtLine(blocks, line, boxFor) {
     let found = "head", closest = -Infinity;
@@ -442,12 +476,19 @@
       };
       const sideObserver = new MutationObserver(() => { requestAnimationFrame(() => resize(true)); });
       sideObserver.observe(document.body, { attributes: true, attributeFilter: ["class"] });
+      try {
+        const themeObserver = new MutationObserver(() => {
+          if (syncFrameAppearance()) requestAnimationFrame(() => resize(true));
+        });
+        themeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme", "style"] });
+      } catch (_) {}
       let lastWidth = 0;
       new ResizeObserver(entries => {
         const width = entries[0].contentRect.width;
         if (width !== lastWidth) { lastWidth = width; resize(true); }
       }).observe(frame);
     }
+    syncFrameAppearance();
     updateText();
   }
   PR.on("margin-rendered", renderPins);

@@ -92,3 +92,47 @@ test('ordinary reading-block detection ignores zero-sized hidden paragraphs', ()
   elements=[block('visible',-40,500),block('hidden',0,0),block('later',500,200)];
   assert.equal(PR.readingBlock(),'visible');
 });
+
+test('syncFrameAppearance applies EasyRead dark theme and typography only to X article frames', () => {
+  const text = source('webpage.js');
+  const start = text.indexOf('  function syncFrameAppearance(');
+  const end = text.indexOf('  function blockAtLine(');
+  const code = text.slice(start, end);
+  function makeDoc(isX) {
+    const props = new Map();
+    return {
+      props,
+      documentElement: {
+        dataset: {},
+        style: {
+          setProperty(k, v) { props.set(k, v); },
+          removeProperty(k) { props.delete(k); },
+        },
+      },
+      querySelector(sel) { return isX && sel === '[data-x-article]' ? {} : null; },
+    };
+  }
+  const frame = { style: {} };
+  let activeDoc = makeDoc(true);
+  const context = {
+    doc: () => activeDoc,
+    frame,
+    document: { documentElement: { dataset: { theme: 'dark' } } },
+    window: { getComputedStyle: () => ({ getPropertyValue: () => '"Noto Serif SC", serif' }) },
+    PR: { prefs: { fs: 20, lh: 1.85, measure: 38, font: 'serif' } },
+  };
+  vm.runInNewContext(code, context);
+  assert.equal(context.syncFrameAppearance(), true);
+  assert.equal(activeDoc.documentElement.dataset.easyreadTheme, 'dark');
+  assert.equal(frame.style.backgroundColor, '#1a1917');
+  assert.equal(activeDoc.props.get('--er-fs'), '20px');
+  assert.equal(activeDoc.props.get('--er-lh'), '1.85');
+  assert.equal(activeDoc.props.get('--er-measure'), '38em');
+  assert.equal(activeDoc.props.get('--er-font'), '"Noto Serif SC", serif');
+
+  activeDoc = makeDoc(false);
+  frame.style.backgroundColor = '';
+  assert.equal(context.syncFrameAppearance(), false);
+  assert.equal(activeDoc.documentElement.dataset.easyreadTheme, undefined);
+  assert.equal(frame.style.backgroundColor, '');
+});
