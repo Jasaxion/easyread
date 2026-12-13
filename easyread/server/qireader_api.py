@@ -202,6 +202,7 @@ def get(handler, path: str, query: dict) -> bool:
             unread_only = (query.get("unreadOnly") or query.get("unread_only") or ["0"])[0] in ("1", "true", "True")
             limit = int((query.get("limit") or ["20"])[0] or 20)
             max_scan = int((query.get("maxScan") or query.get("max_scan") or ["120"])[0] or 120)
+            cursor = (query.get("cursor") or query.get("olderThan") or [""])[0]
             handler._json(
                 200,
                 qireader_mcp.search_articles(
@@ -215,6 +216,7 @@ def get(handler, path: str, query: dict) -> bool:
                     unread_only=unread_only,
                     limit=limit,
                     max_scan=max_scan,
+                    cursor=cursor,
                 ),
             )
             return True

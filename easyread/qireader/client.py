@@ -36,7 +36,7 @@ STREAM_ID_RE = re.compile(r"^(category|subscription|feed|tag)-[A-Za-z0-9_!.-]+$"
 _API_VER_RE = re.compile(r"""["']x-api-version["']\s*:\s*["'](\d+\.\d+\.\d+)["']""", re.I)
 _INDEX_ASSET_RE = re.compile(r"""["'](/assets/index-[^"']+\.js)["']""")
 _UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
-MAX_CONTENT_CACHE = 300
+MAX_CONTENT_CACHE = 1000
 META_CACHE_TTL = 120.0
 COUNTS_CACHE_TTL = 15.0
 

@@ -5,9 +5,9 @@ window.PR = window.PR || {};
 
   const PREFS_KEY = "easyread-qireader-prefs";
   const SNAP_KEY = "easyread-qireader-snap";
-  const MAX_RSS_CACHE = 150;
-  const MAX_FULLTEXT_CACHE = 40;
-  const MAX_STREAM_CACHE = 25;
+  const MAX_RSS_CACHE = 600;
+  const MAX_FULLTEXT_CACHE = 120;
+  const MAX_STREAM_CACHE = 50;
   const DEFAULT_PREFS = {
     fontSize: 17,
     lineHeight: 1.8,
@@ -36,6 +36,7 @@ window.PR = window.PR || {};
       entries: [],
       end: true,
       loadingStream: false,
+      loadingMore: false,
       streamReqSeq: 0,
       streamCache: new Map(),
       selectedEntryId: "",
@@ -52,7 +53,11 @@ window.PR = window.PR || {};
     const subBadgeById = new Map();
     const entryDomById = new Map();
     const inflightEntries = new Map();
-    let idlePrefetchTimer = null;
+    const locallyReadIds = new Set();
+    let prefetchStreamId = "";
+    let prefetchQueue = [];
+    const prefetchQueuedIds = new Set();
+    let pumpingPrefetch = false;
 
     function lruSet(map, key, val, limit) {
       if (map.has(key)) map.delete(key);
@@ -63,11 +68,40 @@ window.PR = window.PR || {};
       }
     }
 
-    function cancelIdlePrefetch() {
-      if (idlePrefetchTimer != null && typeof clearTimeout === "function") {
-        clearTimeout(idlePrefetchTimer);
+    function resetPrefetchQueue(nextStreamId) {
+      prefetchStreamId = nextStreamId || "";
+      prefetchQueue = [];
+      prefetchQueuedIds.clear();
+    }
+
+    function applyLocalEntryState(entry, prev) {
+      const merged = Object.assign({}, entry);
+      if (locallyReadIds.has(merged.id)) merged.unread = false;
+      if (prev && prev.savedPaperId && !merged.savedPaperId) {
+        merged.savedPaperId = prev.savedPaperId;
       }
-      idlePrefetchTimer = null;
+      return merged;
+    }
+
+    function mergeHeadEntries(existing, incoming, existingEnd, incomingEnd) {
+      const prevById = new Map((existing || []).map((e) => [e.id, e]));
+      const freshHead = (incoming || []).map((e) => applyLocalEntryState(e, prevById.get(e.id)));
+      const headIds = new Set(freshHead.map((e) => e.id));
+      // Retain deeper paginated pages when background revalidation only fetches page 1.
+      if (Array.isArray(existing) && existing.length > freshHead.length) {
+        const tail = [];
+        for (const old of existing) {
+          if (!headIds.has(old.id)) tail.push(applyLocalEntryState(old, old));
+        }
+        return {
+          entries: freshHead.concat(tail),
+          end: Boolean(existingEnd),
+        };
+      }
+      return {
+        entries: freshHead,
+        end: Boolean(incomingEnd),
+      };
     }
 
     function showAlert(msg) {
@@ -576,24 +610,54 @@ window.PR = window.PR || {};
       return reqPromise;
     }
 
+    function pumpPrefetchQueue(streamId) {
+      if (pumpingPrefetch || !streamId || state.activeStreamId !== streamId) return;
+      if (prefetchStreamId !== streamId || !prefetchQueue.length) return;
+      pumpingPrefetch = true;
+      const chunk = [];
+      while (prefetchQueue.length && chunk.length < 20) {
+        const entry = prefetchQueue.shift();
+        if (!entry || !entry.id) continue;
+        prefetchQueuedIds.delete(entry.id);
+        if (!state.rssHtmlById.has(entry.id) && !inflightEntries.has(entry.id)) {
+          chunk.push(entry);
+        }
+      }
+      if (!chunk.length) {
+        pumpingPrefetch = false;
+        if (prefetchQueue.length) pumpPrefetchQueue(streamId);
+        return;
+      }
+      void fetchEntriesBatch(streamId, chunk).finally(() => {
+        pumpingPrefetch = false;
+        if (state.activeStreamId === streamId && prefetchStreamId === streamId && prefetchQueue.length) {
+          pumpPrefetchQueue(streamId);
+        }
+      });
+    }
+
     function prefetchContents(streamId, entries) {
-      cancelIdlePrefetch();
       if (!streamId || !Array.isArray(entries) || !entries.length) return;
-      const missing = entries.filter((e) => e && e.id && !state.rssHtmlById.has(e.id) && !inflightEntries.has(e.id));
+      if (prefetchStreamId !== streamId) resetPrefetchQueue(streamId);
+      const missing = [];
+      const seen = new Set();
+      for (const e of entries) {
+        if (!e || !e.id || seen.has(e.id) || state.rssHtmlById.has(e.id) || inflightEntries.has(e.id) || prefetchQueuedIds.has(e.id)) continue;
+        seen.add(e.id);
+        missing.push(e);
+      }
       if (!missing.length) return;
-      // Stage 1: fetch top 5 visible entries immediately (~17 KB) so first clicks open in 0 ms.
-      const stage1 = missing.slice(0, 5);
-      if (stage1.length) void fetchEntriesBatch(streamId, stage1);
-      // Stage 2: warm the next 15 entries lazily in the background without saturating remote links.
-      const stage2 = missing.slice(5, 20);
-      if (stage2.length && typeof setTimeout === "function") {
-        const seq = state.streamReqSeq;
-        idlePrefetchTimer = setTimeout(() => {
-          idlePrefetchTimer = null;
-          if (state.activeStreamId === streamId && state.streamReqSeq === seq) {
-            void fetchEntriesBatch(streamId, stage2);
-          }
-        }, 200);
+      // Fetch first 8 entries immediately (~25 KB) for instant clicks, then drain ALL
+      // remaining loaded entries sequentially in 20-item chunks so no loaded article is skipped.
+      const urgent = missing.slice(0, 8);
+      const rest = missing.slice(8);
+      for (const e of rest) {
+        prefetchQueue.push(e);
+        prefetchQueuedIds.add(e.id);
+      }
+      const firstPromise = fetchEntriesBatch(streamId, urgent);
+      if (rest.length) {
+        void firstPromise.finally(() => pumpPrefetchQueue(streamId));
       }
     }
 
@@ -654,16 +718,18 @@ window.PR = window.PR || {};
     async function loadStream(append, opts) {
       const options = opts || {};
       if (!state.activeStreamId) return;
-      if (append && state.loadingStream) return;
+      if (append && state.loadingMore) return;
       const reqId = ++state.streamReqSeq;
       const targetStreamId = state.activeStreamId;
       const targetUnread = state.unreadOnly && !targetStreamId.startsWith("tag-");
       const targetOrder = state.order;
-      state.loadingStream = true;
+      const isSilent = Boolean(options.silent && !append);
+      if (append) state.loadingMore = true;
+      else if (!isSilent) state.loadingStream = true;
       showAlert("");
-      if (!append && !options.silent) renderEntryList();
+      if (!append && !isSilent) renderEntryList();
       const loadMoreBtn = $("#qrLoadMoreBtn");
-      if (loadMoreBtn) loadMoreBtn.disabled = true;
+      if (loadMoreBtn && append) loadMoreBtn.disabled = true;
 
       try {
         const params = new URLSearchParams({
@@ -684,12 +750,17 @@ window.PR = window.PR || {};
         if (append) {
           const seen = new Set(state.entries.map((e) => e.id));
           for (const item of incoming) {
-            if (!seen.has(item.id)) state.entries.push(item);
+            if (!seen.has(item.id)) state.entries.push(applyLocalEntryState(item, null));
           }
+          state.end = Boolean(data.end);
+        } else if (isSilent && state.entries.length) {
+          const merged = mergeHeadEntries(state.entries, incoming, state.end, data.end);
+          state.entries = merged.entries;
+          state.end = merged.end;
         } else {
-          state.entries = incoming;
+          state.entries = incoming.map((item) => applyLocalEntryState(item, null));
+          state.end = Boolean(data.end);
         }
-        state.end = Boolean(data.end);
         lruSet(state.streamCache, streamCacheKey(targetStreamId, targetUnread, targetOrder), {
           entries: state.entries.slice(),
           end: state.end,
@@ -701,9 +772,12 @@ window.PR = window.PR || {};
         if (handleAuthError(err)) return;
         showAlert(err.message);
       } finally {
+        if (append) {
+          state.loadingMore = false;
+          if (loadMoreBtn) loadMoreBtn.disabled = false;
+        }
         if (reqId === state.streamReqSeq) {
           state.loadingStream = false;
-          if (loadMoreBtn) loadMoreBtn.disabled = false;
           updateStreamControls();
           renderEntryList();
         }
@@ -882,6 +956,8 @@ window.PR = window.PR || {};
       const prev = entry.unread;
       if (prev === makeUnread) return;
       entry.unread = makeUnread;
+      if (makeUnread) locallyReadIds.delete(entry.id);
+      else locallyReadIds.add(entry.id);
       adjustSubUnread(entry, makeUnread ? 1 : -1);
       patchEntryCardDOM(entry);
       if (state.selectedEntryId === entry.id) updateReaderActionButtons(entry);
@@ -894,6 +970,8 @@ window.PR = window.PR || {};
         if (!silent) PR.toast(makeUnread ? PR.t("已标为未读") : PR.t("已标为已读"));
       } catch (err) {
         entry.unread = prev;
+        if (prev) locallyReadIds.delete(entry.id);
+        else locallyReadIds.add(entry.id);
         adjustSubUnread(entry, prev ? 1 : -1);
         patchEntryCardDOM(entry);
         if (state.selectedEntryId === entry.id) updateReaderActionButtons(entry);
@@ -1081,7 +1159,7 @@ window.PR = window.PR || {};
         const initStream = data.initialStream && Array.isArray(data.initialStream.entries)
           ? {
               id: data.initialStream.id,
-              end: Boolean(data.initialStream.end),
+              end: Boolean(data.initialStream.end) && data.initialStream.entries.length <= 20,
               entries: data.initialStream.entries.slice(0, 20).map((e) => ({
                 id: e.id,
                 title: e.title || "",
@@ -1198,6 +1276,9 @@ window.PR = window.PR || {};
     async function loadBootstrap(includeStream, opts) {
       const options = opts || {};
       showAlert("");
+      const bootSeq = state.streamReqSeq;
+      const bootUnread = state.unreadOnly;
+      const bootOrder = state.order;
       const params = new URLSearchParams();
       if (includeStream) {
         params.set("includeStream", "1");
@@ -1222,17 +1303,22 @@ window.PR = window.PR || {};
       const def = defaultStreamMeta(data);
       if (options.silent && state.activeStreamId) {
         if (data.initialStream && data.initialStream.id === def.streamId && Array.isArray(data.initialStream.entries)) {
-          lruSet(state.streamCache, streamCacheKey(def.streamId, state.unreadOnly, state.order), {
-            entries: data.initialStream.entries.slice(),
-            end: Boolean(data.initialStream.end),
-          }, MAX_STREAM_CACHE);
-          if (state.activeStreamId === def.streamId) {
+          const cacheKey = streamCacheKey(def.streamId, bootUnread, bootOrder);
+          const existingCache = state.streamCache.get(cacheKey);
+          const mergedCache = mergeHeadEntries(
+            existingCache ? existingCache.entries : [],
+            data.initialStream.entries,
+            existingCache ? existingCache.end : data.initialStream.end,
+            data.initialStream.end
+          );
+          lruSet(state.streamCache, cacheKey, mergedCache, MAX_STREAM_CACHE);
+          if (state.activeStreamId === def.streamId && state.streamReqSeq === bootSeq && state.unreadOnly === bootUnread && state.order === bootOrder) {
             const openId = state.selectedEntryId;
             const openEntryObj = openId ? currentEntry() : null;
-            const fresh = data.initialStream.entries.slice();
-            if (openEntryObj && !fresh.some((e) => e.id === openId)) fresh.unshift(openEntryObj);
-            state.entries = fresh;
-            state.end = Boolean(data.initialStream.end);
+            const merged = mergeHeadEntries(state.entries, data.initialStream.entries, state.end, data.initialStream.end);
+            if (openEntryObj && !merged.entries.some((e) => e.id === openId)) merged.entries.unshift(openEntryObj);
+            state.entries = merged.entries;
+            state.end = merged.end;
             updateStreamControls();
             renderEntryList();
             prefetchContents(def.streamId, state.entries);
@@ -1307,8 +1393,9 @@ window.PR = window.PR || {};
       try {
         await PR.api("/api/qireader/logout", { method: "POST", body: {} });
       } catch (_) { /* ignore */ }
-      cancelIdlePrefetch();
+      resetPrefetchQueue("");
       clearBootstrapSnapshot();
+      locallyReadIds.clear();
       state.bootstrap = null;
       state.entries = [];
       state.streamCache.clear();
@@ -1359,7 +1446,7 @@ window.PR = window.PR || {};
       $("#qrLoadMoreBtn")?.addEventListener("click", () => void loadStream(true));
       $("#qrEntryList")?.addEventListener("scroll", () => {
         const list = $("#qrEntryList");
-        if (!list || state.end || state.loadingStream || ($("#qrEntryFilter")?.value || "").trim()) return;
+        if (!list || state.end || state.loadingMore || ($("#qrEntryFilter")?.value || "").trim()) return;
         if (list.scrollHeight - list.scrollTop - list.clientHeight < 240) {
           void loadStream(true);
         }
@@ -1503,6 +1590,7 @@ window.PR = window.PR || {};
       submitLogin,
       submitCookieLogin,
       loadBootstrap,
+      loadStream,
       selectStream,
       openEntry,
       toggleFullText,

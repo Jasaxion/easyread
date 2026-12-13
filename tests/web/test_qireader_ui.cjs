@@ -376,3 +376,149 @@ test("common/features.js registers qireader_mcp with default OFF (false)", () =>
   assert.equal(entry[2], false, "qireader_mcp must default to false");
   assert.equal(sandbox.window.PR.feature("qireader_mcp"), false);
 });
+
+test("qireader/app.js drains all 30+ prefetched bodies and preserves multi-page pagination during silent revalidation", async () => {
+  class MiniEl {
+    constructor(tag = "div") {
+      this.tagName = tag.toUpperCase();
+      this.hidden = false;
+      this.disabled = false;
+      this.value = "";
+      this.checked = true;
+      this.scrollTop = 0;
+      this.dataset = {};
+      this.children = [];
+      this._text = "";
+      this._html = "";
+      this._classes = new Set();
+      this.style = { setProperty: () => {} };
+      this.classList = {
+        add: (c) => this._classes.add(c),
+        remove: (c) => this._classes.delete(c),
+        toggle: (c, v) => (v ? this._classes.add(c) : this._classes.delete(c)),
+        contains: (c) => this._classes.has(c),
+      };
+    }
+    get textContent() { return this._text; }
+    set textContent(v) { this._text = String(v); }
+    get innerHTML() { return this._html; }
+    set innerHTML(v) { this._html = String(v); if (!v) this.children = []; }
+    get childNodes() { return this.children; }
+    setAttribute() {}
+    addEventListener() {}
+    append(...nodes) {
+      for (const n of nodes) {
+        if (n && n.isFragment) this.children.push(...n.children);
+        else if (n) this.children.push(n);
+      }
+    }
+  }
+  const makeEntries = (start, count) => Array.from({ length: count }, (_, idx) => {
+    const n = start + idx;
+    return {
+      id: "e" + n,
+      title: "Article " + n,
+      summary: "Summary " + n,
+      url: "https://example.com/" + n,
+      author: "Author",
+      publishedAt: 1797162336000 - n * 1000,
+      timestamp: String(2000000 - n),
+      unread: true,
+      tagIds: [],
+      subscriptionId: "s1",
+      feedId: "f1",
+      savedPaperId: "",
+      attachments: [],
+    };
+  });
+  const page1 = makeEntries(1, 30);
+  const page2 = makeEntries(31, 30);
+  const batchSizes = [];
+  const els = new Map();
+  const getEl = (id) => {
+    if (!els.has(id)) els.set(id, new MiniEl());
+    return els.get(id);
+  };
+  const lsStore = new Map();
+  const PR = {
+    t: (s, vars) => (vars ? s.replace(/\{(\w+)\}/g, (_, k) => String(vars[k])) : s),
+    esc: (s) => String(s || ""),
+    icon: () => "<svg/>",
+    relTime: () => "刚刚",
+    shortTime: () => "10月12日",
+    $: (sel) => (sel.startsWith("#") ? getEl(sel.slice(1)) : null),
+    $$: () => [],
+    el: (tag) => new MiniEl(tag),
+    ls: { get: (k, d) => (lsStore.has(k) ? lsStore.get(k) : d), set: (k, v) => lsStore.set(k, v) },
+    toast: () => {},
+    navigateWorkspace: () => {},
+    api: async (url, opts = {}) => {
+      if (url.startsWith("/api/qireader/bootstrap")) {
+        return {
+          connected: true,
+          token: "t1",
+          host: "https://www.qireader.com.cn",
+          user: { id: "u1", name: "User" },
+          allCategoryId: "c_all",
+          allStreamId: "category-c_all",
+          readLaterTagId: "t_rl",
+          readLaterStreamId: "tag-t_rl",
+          totalUnread: 60,
+          folders: [{ id: "f1", label: "Tech", streamId: "category-f1", unreadCount: 60, subscriptions: [{ id: "s1", feedId: "f1", title: "Feed", streamId: "subscription-s1", unreadCount: 60 }] }],
+          uncategorized: [],
+          subscriptions: [{ id: "s1", feedId: "f1", title: "Feed", streamId: "subscription-s1", unreadCount: 60 }],
+          tags: [],
+          initialStream: { id: "category-c_all", end: false, entries: page1.map((e) => ({ ...e })) },
+        };
+      }
+      if (url.startsWith("/api/qireader/stream?")) {
+        if (url.includes("olderThan=")) {
+          return { id: "category-c_all", end: true, entries: page2.map((e) => ({ ...e })) };
+        }
+        return { id: "category-c_all", end: false, entries: page1.map((e) => ({ ...e })) };
+      }
+      if (url === "/api/qireader/entries") {
+        const items = opts.body.entries || [];
+        batchSizes.push(items.length);
+        return { contents: Object.fromEntries(items.map((x) => [x.id, "<p>Body " + x.id + "</p>"])) };
+      }
+      if (url === "/api/qireader/mark-read") return { ok: true };
+      throw new Error("Unexpected API: " + url);
+    },
+  };
+  const sandbox = {
+    window: { PR, __QR_NO_AUTO_INIT__: true, innerWidth: 1400, open: () => {} },
+    document: {
+      readyState: "complete",
+      addEventListener: () => {},
+      createDocumentFragment: () => ({ isFragment: true, children: [], append(...n) { this.children.push(...n); }, get childNodes() { return this.children; } }),
+    },
+    URL,
+    URLSearchParams,
+    console,
+  };
+  sandbox.window.window = sandbox.window;
+  vm.runInNewContext(read("js/qireader/app.js"), sandbox);
+
+  const ctrl = sandbox.window.PR.createQiReaderController();
+  await ctrl.init();
+  for (let i = 0; i < 6; i++) await new Promise((r) => setImmediate(r));
+
+  // 1. All 30 articles in page 1 were drained sequentially (8 urgent + 20 + 2 = 30, zero dropped!).
+  assert.deepEqual(batchSizes, [8, 20, 2]);
+  assert.equal(ctrl.state.rssHtmlById.size, 30);
+  assert.equal(ctrl.state.rssHtmlById.get("e30"), "<p>Body e30</p>");
+
+  // 2. Mark e1 read, append page 2 (total 60 articles), switch to another stream and back:
+  //    silent background revalidation MUST keep all 60 paginated articles AND keep e1 marked read!
+  await ctrl.openEntry("e1");
+  await ctrl.loadStream(true);
+  for (let i = 0; i < 6; i++) await new Promise((r) => setImmediate(r));
+  assert.equal(ctrl.state.entries.length, 60);
+  assert.equal(ctrl.state.rssHtmlById.size, 60);
+
+  await ctrl.selectStream("category-f1", "Tech", "category", "f1");
+  await ctrl.selectStream("category-c_all", "全部文章", "all", "c_all");
+  assert.equal(ctrl.state.entries.length, 60, "silent revalidation must never truncate paginated articles");
+  assert.equal(ctrl.state.entries.find((e) => e.id === "e1").unread, false, "local read state must survive silent revalidation");
+});

@@ -720,6 +720,12 @@ class QiReaderMcpToolsTest(unittest.TestCase):
             self.assertEqual(res_tag["items"][0]["tags"], ["AI智能体"])
             self.assertEqual(res_tag["items"][0]["saved_document_id"], "")
 
+            # Cursor continuation resumes directly from olderThan without rescanning page 1 (and accepts max_scan > 300).
+            res_cursor = mcp_tools.search_articles(self.client, libroot=self.libroot, tag="AI智能体", cursor="1002", max_scan=600)
+            self.assertEqual(res_cursor["scanned"], 1)
+            self.assertEqual(res_cursor["matched"], 1)
+            self.assertEqual(res_cursor["items"][0]["entry_id"], "e2")
+
             # Read Later tag alias scoping (also verifies origin.feedTitle fallback).
             res_rl = mcp_tools.search_articles(self.client, libroot=self.libroot, tag="稍后读")
             self.assertEqual(res_rl["scope_label"], "tag:!readlater")

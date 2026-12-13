@@ -32,8 +32,9 @@ TOOL_DESCRIPTIONS = {
     ),
     "qireader_search_articles": (
         "Search or list QiReader RSS articles scoped by tag, category (folder), subscription, or stream_id "
-        "to narrow down candidates across large feeds. Scans recent entries in memory without writing to disk. "
-        "Read-only; never modifies read status or the EasyRead library."
+        "to narrow down candidates across large feeds. Scans entries in memory without writing to disk; pass "
+        "cursor=next_cursor to continue scanning older articles beyond one call. Read-only; never modifies "
+        "read status or the EasyRead library."
     ),
     "qireader_read_article": (
         "Read the cleaned plain text/Markdown body of one QiReader RSS article identified by stream_id and "
@@ -314,13 +315,14 @@ def search_articles(
     unread_only: bool = False,
     limit: int = 20,
     max_scan: int = 120,
+    cursor: str = "",
 ) -> dict:
     boot = client.bootstrap()
     if not boot.get("connected"):
         raise ValueError("QiReader account is not signed in. Open /qireader in EasyRead to sign in first.")
 
-    safe_limit = max(1, min(int(limit or 20), 50))
-    safe_scan = max(10, min(int(max_scan or 120), 300))
+    safe_limit = max(1, min(int(limit or 20), 100))
+    safe_scan = max(10, min(int(max_scan or 120), 1000))
 
     target_stream = (stream_id or "").strip()
     scope_label = ""
@@ -378,7 +380,7 @@ def search_articles(
     items: list[dict] = []
     seen_ids: set[str] = set()
     scanned = 0
-    cursor = ""
+    cursor = str(cursor or "").strip()
     has_more = True
 
     while scanned < safe_scan and len(items) < safe_limit and has_more:
@@ -491,6 +493,7 @@ def make_mcp_handlers(libroot: Path | None = None, *, client_getter=None) -> lis
         unread_only: bool = False,
         limit: int = 20,
         max_scan: int = 120,
+        cursor: str = "",
     ) -> dict:
         return search_articles(
             _client(),
@@ -503,6 +506,7 @@ def make_mcp_handlers(libroot: Path | None = None, *, client_getter=None) -> lis
             unread_only=unread_only,
             limit=limit,
             max_scan=max_scan,
+            cursor=cursor,
         )
 
     def qireader_read_article(
