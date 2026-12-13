@@ -337,6 +337,11 @@ body.resizing { cursor: col-resize; user-select: none; }
 
 /* Keep every workspace entry reachable when the desktop shell is split or on mobile. */
 .library-workspaces { display: flex; flex: none; gap: 8px; align-items: center; }
+.qr-rss-btn { width: 32px; color: #d98218; }
+.qr-rss-btn:hover { color: #b8690b; }
+:root[data-theme="dark"] .qr-rss-btn { color: #e89b38; }
+:root[data-theme="dark"] .qr-rss-btn:hover { color: #f5b359; }
+.qr-rss-mark { width: 16px; height: 16px; display: block; }
 .topbar .search, .topbar .search input { min-width: 0; }
 #libraryFontBtn { flex-shrink: 0; }
 #libraryTypePanel {

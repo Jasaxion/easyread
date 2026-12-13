@@ -136,3 +136,10 @@ test('syncFrameAppearance applies EasyRead dark theme and typography only to X a
   assert.equal(activeDoc.documentElement.dataset.easyreadTheme, undefined);
   assert.equal(frame.style.backgroundColor, '');
 });
+
+test('webSnapshot disables internal vertical scroll latching and keeps auto height', () => {
+  const text = source('webpage.js');
+  assert.match(text, /overflow-y:hidden!important;\s*height:auto!important;/);
+  assert.match(text, /scrolling:\s*"no"/);
+  assert.match(text, /outerRoot\.style\.minHeight\s*=/);
+});

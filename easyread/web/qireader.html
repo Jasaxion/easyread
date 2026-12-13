@@ -1,0 +1,240 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title data-i18n-title>QiReader 订阅｜EasyRead</title>
+<link rel="icon" href="/web/favicon.svg">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="apple-touch-icon" sizes="180x180" href="/web/pwa/icon-180.png">
+<meta name="theme-color" content="#2d6173">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="EasyRead">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<script src="/web/js/common/desktop-bridge.js"></script>
+<script src="/web/js/common/pwa-window.js"></script>
+<link rel="stylesheet" href="/web/css/pwa.css">
+<link rel="stylesheet" href="/web/css/base.css">
+<link rel="stylesheet" href="/web/css/qireader.css">
+<script>try{var p=JSON.parse((localStorage.getItem("easyread-prefs")||localStorage.getItem("coread-prefs"))||"{}");var d=p.theme==="dark"||(p.theme!=="light"&&matchMedia("(prefers-color-scheme: dark)").matches);document.documentElement.dataset.theme=d?"dark":"light"}catch(e){}</script>
+</head>
+<body class="qr-page">
+<header class="topbar qr-topbar">
+  <button class="btn icon qr-pane-btn" id="qrNavToggle" type="button" aria-label="折叠或展开订阅栏" title="折叠或展开订阅栏（[）" aria-pressed="true" hidden></button>
+  <button class="btn icon qr-pane-btn" id="qrListToggleBtn" type="button" aria-label="折叠或展开文章列表" title="折叠或展开文章列表（]）" aria-pressed="true" hidden></button>
+  <a class="brand" href="/" title="回文献库" aria-label="回文献库"><img class="mark" src="/web/favicon.svg" width="26" height="26" alt=""><span>Easy<b>Read</b></span></a>
+  <span class="crumb">QiReader</span>
+  <span class="grow"></span>
+  <span class="qr-account-chip" id="qrAccountChip" hidden></span>
+  <button class="btn sm line" id="qrTypeBtn" type="button" aria-expanded="false" aria-controls="qrTypePopover" title="阅读排版">Aa</button>
+  <a class="btn line qr-lib-link" href="/">返回文献库</a>
+  <button class="btn icon lang-btn" id="langBtn" type="button"></button>
+</header>
+
+<section class="qr-type-popover" id="qrTypePopover" role="dialog" aria-label="阅读排版" hidden>
+  <div class="qr-pref-row">
+    <label for="qrFontSize">字号</label>
+    <div class="qr-range-wrap">
+      <input id="qrFontSize" type="range" min="14" max="24" step="1" value="17">
+      <output id="qrFontSizeVal" for="qrFontSize">17px</output>
+    </div>
+  </div>
+  <div class="qr-pref-row">
+    <label for="qrLineHeight">行距</label>
+    <div class="qr-range-wrap">
+      <input id="qrLineHeight" type="range" min="1.5" max="2.1" step="0.05" value="1.8">
+      <output id="qrLineHeightVal" for="qrLineHeight">1.80</output>
+    </div>
+  </div>
+  <div class="qr-pref-row">
+    <span>版心宽度</span>
+    <div class="qr-seg" id="qrWidthSeg">
+      <button type="button" data-width="640">窄</button>
+      <button type="button" data-width="740" class="active">中</button>
+      <button type="button" data-width="880">宽</button>
+    </div>
+  </div>
+  <div class="qr-pref-row">
+    <span>正文字体</span>
+    <div class="qr-seg" id="qrFontSeg">
+      <button type="button" data-font="sans" class="active">无衬线</button>
+      <button type="button" data-font="serif">衬线</button>
+    </div>
+  </div>
+  <label class="qr-pref-check">
+    <input type="checkbox" id="qrAutoRead" checked>
+    <span>打开文章自动标为已读</span>
+  </label>
+</section>
+
+<div class="qr-alert" id="qrAlert" role="alert" hidden></div>
+
+<section class="qr-loading" id="qrLoadingView" role="status">
+  <p>正在连接 QiReader…</p>
+</section>
+
+<main class="qr-auth-shell" id="qrAuthView" hidden>
+  <section class="qr-auth-card">
+    <header class="qr-auth-head">
+      <p class="eyebrow">RSS 订阅阅读</p>
+      <h1>连接你的 QiReader 账号</h1>
+      <p class="hint">在 EasyRead 界面中按需浏览和阅读 QiReader 订阅文章，默认不下载到文献库，也不占用存储空间；遇到值得精读的内容时，可随时一键保存到文献库或发起双语翻译。</p>
+    </header>
+
+    <div class="qr-field">
+      <label for="qrHostSelect">QiReader 站点</label>
+      <select id="qrHostSelect" class="input">
+        <option value="https://www.qireader.com.cn">qireader.com.cn（中国镜像）</option>
+        <option value="https://www.qireader.com">qireader.com（国际站）</option>
+      </select>
+    </div>
+
+    <form id="qrLoginForm" class="qr-auth-form">
+      <div class="qr-field">
+        <label for="qrEmailInput">邮箱</label>
+        <input id="qrEmailInput" class="input" type="email" autocomplete="username" placeholder="name@example.com">
+      </div>
+      <div class="qr-field">
+        <label for="qrPasswordInput">密码</label>
+        <input id="qrPasswordInput" class="input" type="password" autocomplete="current-password" placeholder="输入 QiReader 登录密码">
+      </div>
+
+      <p class="qr-form-error" id="qrAuthError" role="alert" hidden></p>
+
+      <div class="qr-auth-actions">
+        <button type="submit" class="btn accent" id="qrLoginSubmit">登录并载入订阅</button>
+        <a class="btn line" href="https://www.qireader.com.cn" target="_blank" rel="noopener noreferrer">打开 QiReader 官网</a>
+      </div>
+    </form>
+
+    <details class="qr-cookie-details" id="qrCookieDetails">
+      <summary>使用浏览器 Cookie 登录（可选）</summary>
+      <div class="qr-field qr-cookie-field">
+        <label for="qrCookieInput">浏览器 Cookie</label>
+        <textarea id="qrCookieInput" class="input qr-cookie-area" rows="3" placeholder="若你使用第三方或免密登录，可从浏览器开发者工具复制请求头中的 Cookie 粘贴至此"></textarea>
+      </div>
+      <button type="button" class="btn sm line" id="qrCookieLoginBtn">导入 Cookie 并登录</button>
+    </details>
+
+    <footer class="qr-auth-note">
+      <p>会话 Cookie 仅保存在当前 EasyRead 服务私有目录（权限 0600），随时可一键退出清除。</p>
+    </footer>
+  </section>
+</main>
+
+<div class="qr-workspace" id="qrWorkspaceView" hidden>
+  <button class="qr-drawer-backdrop" id="qrDrawerBackdrop" type="button" aria-label="关闭订阅栏" tabindex="-1" hidden></button>
+  <aside class="qr-feeds" id="qrFeedsPane" aria-label="订阅导航">
+    <div class="qr-feeds-smart" id="qrSmartStreams">
+      <button type="button" class="qr-nav-item active" id="qrAllBtn" data-stream-kind="all">
+        <span class="qr-nav-label">全部文章</span>
+        <span class="qr-badge" id="qrAllCount" hidden>0</span>
+      </button>
+      <button type="button" class="qr-nav-item" id="qrReadLaterBtn" data-stream-kind="readlater">
+        <span class="qr-nav-label">稍后读</span>
+      </button>
+    </div>
+
+    <div class="qr-feeds-search">
+      <input id="qrFeedFilter" class="input" type="search" placeholder="筛选订阅源或分组…" aria-label="筛选订阅源或分组">
+    </div>
+
+    <nav class="qr-feeds-tree" id="qrFeedsTree" aria-label="订阅分组"></nav>
+
+    <footer class="qr-feeds-footer">
+      <div class="qr-user-meta">
+        <strong id="qrUserName"></strong>
+        <span id="qrUserHost"></span>
+      </div>
+      <div class="qr-footer-actions">
+        <button type="button" class="btn sm line" id="qrRefreshFeedsBtn">同步订阅</button>
+        <button type="button" class="btn sm line" id="qrLogoutBtn">退出登录</button>
+      </div>
+    </footer>
+  </aside>
+
+  <section class="qr-list-pane" id="qrListPane" aria-label="文章列表">
+    <header class="qr-list-head">
+      <div class="qr-list-title-row">
+        <h2 id="qrStreamTitle">全部文章</h2>
+        <span class="qr-list-count" id="qrStreamMeta"></span>
+      </div>
+      <div class="qr-list-controls">
+        <div class="qr-seg" id="qrFilterSeg">
+          <button type="button" data-filter="unread" class="active">未读</button>
+          <button type="button" data-filter="all">全部</button>
+        </div>
+        <button type="button" class="btn sm" id="qrOrderBtn" title="切换排序">最新优先</button>
+        <button type="button" class="btn sm" id="qrRefreshStreamBtn" title="刷新列表（R）">刷新</button>
+        <button type="button" class="btn sm" id="qrMarkAllReadBtn" title="将当前订阅流全部标为已读">全标已读</button>
+      </div>
+      <input id="qrEntryFilter" class="input qr-entry-filter" type="search" placeholder="过滤当前列表标题或摘要…" aria-label="过滤当前列表标题或摘要">
+    </header>
+
+    <div class="qr-entry-list" id="qrEntryList" role="listbox" aria-label="订阅文章"></div>
+
+    <div class="qr-list-more" id="qrLoadMoreWrap" hidden>
+      <button type="button" class="btn line" id="qrLoadMoreBtn">加载更多文章</button>
+    </div>
+  </section>
+
+  <main class="qr-reader-pane" id="qrReaderPane" aria-label="文章阅读区">
+    <header class="qr-reader-bar" id="qrReaderBar" hidden>
+      <div class="qr-reader-bar-group">
+        <button type="button" class="btn sm line qr-mobile-back" id="qrMobileBackBtn">← 列表</button>
+        <button type="button" class="btn sm" id="qrZenBtn" title="专注阅读（Z）" aria-pressed="false">专注阅读</button>
+        <button type="button" class="btn sm" id="qrPrevBtn" title="上一篇（K）">上一篇</button>
+        <button type="button" class="btn sm" id="qrNextBtn" title="下一篇（J）">下一篇</button>
+      </div>
+      <span class="grow"></span>
+      <div class="qr-reader-bar-group">
+        <button type="button" class="btn sm" id="qrReadToggleBtn" title="切换已读状态（M）">标为未读</button>
+        <button type="button" class="btn sm" id="qrReadLaterToggleBtn" title="加入或取消稍后读（L）">稍后读</button>
+        <button type="button" class="btn sm" id="qrFullTextBtn" title="抓取原网页全文（F）">抓取全文</button>
+        <a class="btn sm" id="qrOriginalLink" href="#" target="_blank" rel="noopener noreferrer" title="在新标签打开原网页（V）">原网页</a>
+      </div>
+    </header>
+
+    <div class="qr-reader-scroll" id="qrReaderScroll">
+      <div class="qr-reader-empty" id="qrReaderEmpty">
+        <h3>选择一篇文章开始阅读</h3>
+        <p>快捷键：J / K 切换文章 · [ / ] 折叠侧栏与列表 · M 标为未读 · L 稍后读 · F 抓取全文 · S 保存到文献库 · Z 专注阅读</p>
+      </div>
+
+      <article class="qr-article" id="qrArticleView" hidden>
+        <header class="qr-article-head">
+          <div class="qr-article-meta">
+            <span class="qr-article-feed" id="qrArticleFeed"></span>
+            <span id="qrArticleAuthor"></span>
+            <time id="qrArticleTime"></time>
+            <span class="qr-saved-pill" id="qrArticleSavedPill" hidden>已在文献库</span>
+            <span class="qr-fulltext-pill" id="qrArticleFullTextPill" hidden>全文模式</span>
+          </div>
+          <h1 class="qr-article-title" id="qrArticleTitle"></h1>
+          <div class="qr-article-top-actions">
+            <button type="button" class="btn sm line" id="qrSaveBtn" title="将本文快照保存到 EasyRead 文献库（S）">保存到文献库</button>
+            <button type="button" class="btn sm accent" id="qrSaveTranslateBtn" title="保存到文献库并启动 AI 双语翻译">保存并翻译</button>
+            <a class="btn sm accent" id="qrOpenSavedLink" href="#" hidden>在 EasyRead 阅读器中打开</a>
+          </div>
+        </header>
+        <div class="qr-article-attachments" id="qrArticleAttachments" hidden></div>
+        <div class="qr-article-body" id="qrArticleBody"></div>
+      </article>
+    </div>
+  </main>
+</div>
+
+<dialog class="qr-lightbox" id="qrImageLightbox">
+  <img id="qrLightboxImg" alt="">
+</dialog>
+
+<script src="/web/js/common/i18n.js"></script>
+<script src="/web/js/common/util.js"></script>
+<script src="/web/js/common/confirm.js"></script>
+<script src="/web/js/common/tabs-mode.js"></script>
+<script src="/web/js/common/theme.js"></script>
+<script src="/web/js/common/lang-toggle.js"></script>
+<script src="/web/js/qireader/app.js"></script>
+</body>
+</html>

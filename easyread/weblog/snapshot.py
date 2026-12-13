@@ -291,6 +291,10 @@ def freeze(soup, url, *, assets=None, min_text=160):
                 el['src'] = assets.uri(urljoin(base_url, src))
             el.attrs.pop('srcset', None)
             el.attrs.pop('loading', None)
+            if el.name == 'img' and str(el.get('src') or '').startswith(('http://', 'https://')):
+                # Keep un-archived external images lazy so slow CDNs never stall iframe load/scroll.
+                el['loading'] = 'lazy'
+                el['decoding'] = 'async'
         if el.get('poster'):
             el['poster'] = assets.uri(el['poster'])
         if el.get('style'):

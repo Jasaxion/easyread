@@ -2,13 +2,13 @@
 /*PWA_CONFIG*/
 importScripts("/web/js/common/pwa-db.js");
 const SHELL = "easyread-shell-" + BUILD;
-const LIBRARY = "/pwa/shell/library", READER = "/pwa/shell/reader";
+const LIBRARY = "/pwa/shell/library", READER = "/pwa/shell/reader", QIREADER = "/pwa/shell/qireader", TABS = "/pwa/shell/tabs";
 const allowed = new Set(ASSETS), deniedScopes = new Set();
 self.addEventListener("install", event => {
   event.waitUntil((async () => {
     const cache = await caches.open(SHELL);
     // Bounded concurrency avoids flooding a slow connection during installation.
-    const urls = [...ASSETS, LIBRARY, READER];
+    const urls = [...ASSETS, LIBRARY, READER, QIREADER, TABS];
     async function fill() {
       while (urls.length) {
         const url = urls.shift(), response = await fetch(url, {cache: "reload"});
@@ -72,13 +72,18 @@ self.addEventListener("fetch", event => {
     return;
   }
   const shell = url.pathname === "/" || url.pathname === "/index.html" ? LIBRARY
-    : /^\/read\/[A-Za-z0-9_-]+$/.test(url.pathname) ? READER : null;
+    : /^\/read\/[A-Za-z0-9_-]+$/.test(url.pathname) ? READER
+    : url.pathname === "/web/tabs.html" ? TABS
+    : (url.pathname === "/qireader" || url.pathname === "/web/qireader.html") ? QIREADER : null;
   if (request.mode === "navigate" && shell) {
     event.respondWith((async () => {
       const cache = await caches.open(SHELL);
       let response;
       try { response = await network(request); }
       catch (_) { return (await cache.match(shell)) || Response.error(); }
+      if (shell === QIREADER && request.destination === "document" && response.type === "opaqueredirect") {
+        return response;
+      }
       if (!response.ok || response.redirected) return deny(response, event.clientId).catch(() => response);
       try {
         if (response.headers.get("X-EasyRead-Web-Build") === BUILD) {

@@ -1,6 +1,7 @@
 """HTTP 服务：默认只监听本机，容器部署显式开放。文献库页、阅读页、导入、后台任务。"""
 from __future__ import annotations
 
+import gzip
 import json
 import mimetypes
 import os
@@ -21,7 +22,7 @@ from ..translate import langs
 from ..library import citations, trash
 from . import citation_import, settings_api, library_api, jobs_api, paper_api, research_api, wsock, network, access_routes, qa_cli_api
 from .access import Access
-from . import public_routes, pwa, static_files, import_routes, workspaces_api, tabs_mode
+from . import public_routes, pwa, static_files, import_routes, workspaces_api, tabs_mode, qireader_api
 from .import_flow import finish_import
 from .public_api import PublicAPI
 from .terminal import Terminals
@@ -115,6 +116,32 @@ class Handler(BaseHTTPRequestHandler):
             ctype += "; charset=utf-8"
         self._send(200, path.read_bytes(), ctype, cache)
 
+    def _send_snapshot_html(self, path: Path):
+        if not path or not path.is_file():
+            return self._json(404, {"error": "not found"})
+        raw = path.read_bytes()
+        accept = self.headers.get("Accept-Encoding", "")
+        if hasattr(self.headers, "get_all"):
+            accept = ",".join(self.headers.get_all("Accept-Encoding", []))
+        use_gzip = len(raw) >= 1024 and "Range" not in self.headers and static_files._accepts_gzip(accept)
+        body = gzip.compress(raw, compresslevel=6, mtime=0) if use_gzip else raw
+        if use_gzip and len(body) >= len(raw):
+            use_gzip = False
+            body = raw
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("X-EasyRead-Web-Build", pwa.build_id())
+        self.send_header("Vary", "Accept-Encoding")
+        if use_gzip:
+            self.send_header("Content-Encoding", "gzip")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        if self.close_connection:
+            self.send_header("Connection", "close")
+        self.end_headers()
+        if self.command != "HEAD":
+            self.wfile.write(body)
+
     def _redirect(self, location: str):
         self.send_response(302)
         self.send_header("Location", location)
@@ -174,7 +201,7 @@ class Handler(BaseHTTPRequestHandler):
         url = urlparse(self.path)
         path = unquote(url.path)
         app, lib = self.app, self.app.lib
-        if pwa.get(self, path) or access_routes.get(self, path) or import_routes.get(self, path) or qa_cli_api.handle(self) or tabs_mode.get(self, path) or workspaces_api.handle(self):
+        if pwa.get(self, path) or access_routes.get(self, path) or import_routes.get(self, path) or qa_cli_api.handle(self) or tabs_mode.get(self, path) or qireader_api.get(self, path, parse_qs(url.query)) or workspaces_api.handle(self):
             return
         research = research_api.get(app, path + ("?" + url.query if url.query else ""))
         if research is not None:
@@ -311,7 +338,7 @@ class Handler(BaseHTTPRequestHandler):
             _, _, pid, rel = path.split("/", 3)
             ws = lib.ws(pid)
             if ws and rel == "source.html" and (ws.load("paper") or {}).get("meta", {}).get("source_type") == "web":
-                return self._file(ws.root / "source.html", ctype="text/html; charset=utf-8")
+                return self._send_snapshot_html(ws.root / "source.html")
             if ws and re.fullmatch(r"extract/page-[0-9]{3,6}\.chars\.json", rel):
                 if parse_qs(url.query).get("selection") == ["2"]:
                     from ..pdf.selectable_text import page_file
@@ -380,7 +407,7 @@ class Handler(BaseHTTPRequestHandler):
         q = {k: v[0] for k, v in parse_qs(url.query).items()}
         app, lib = self.app, self.app.lib
 
-        if access_routes.post(self, path) or import_routes.post(self, path) or qa_cli_api.handle(self) or workspaces_api.handle(self):
+        if access_routes.post(self, path) or import_routes.post(self, path) or qa_cli_api.handle(self) or qireader_api.post(self, path) or workspaces_api.handle(self):
             return
         if research_api.matches(path):
             result = research_api.post(app, path, q, self._body())
@@ -421,7 +448,9 @@ class Handler(BaseHTTPRequestHandler):
         if path in settings_api.POST:  # 设置页：保存配置、模型名单、试一下、取模型列表
             return self._json(200, settings_api.POST[path](json.loads(self._body() or b"{}")))
         if path == "/api/prefs":
-            return self._json(200, prefs.save(json.loads(self._body() or b"{}")))
+            saved = prefs.save(json.loads(self._body() or b"{}"))
+            app.public_api.reset_mcp()
+            return self._json(200, saved)
         if path == "/api/trash":
             body = json.loads(self._body() or b"{}")
             return self._json(200, research_api.trash_post(lib.root, body))

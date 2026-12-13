@@ -11,6 +11,7 @@ from functools import lru_cache
 from ..app import config, i18n
 
 PUBLIC = {"/sw.js", "/manifest.webmanifest", "/pwa/shell/library", "/pwa/shell/reader",
+          "/pwa/shell/qireader", "/pwa/shell/tabs",
           "/web/css/pwa.css", "/web/js/common/pwa-window.js"}
 PUBLIC.update(f"/web/pwa/icon-{size}.png" for size in (180, 192, 512))
 
@@ -43,7 +44,7 @@ def library_id(lib):
 def worker():
     web = config.WEB
     assets = set()
-    for name in ("library.html", "reader.html"):
+    for name in ("library.html", "reader.html", "tabs.html", "qireader.html"):
         assets.update(re.findall(r'(?:src|href)="(/web/[^"?#]+)"', (web / name).read_text(encoding="utf-8")))
     for folder in ("vendor", "stickers", "i18n", "pwa"):
         assets.update("/web/" + p.relative_to(web).as_posix() for p in (web / folder).rglob("*")
@@ -55,7 +56,7 @@ def worker():
     for url in files:
         digest.update(url.encode())
         digest.update((web / url[5:]).read_bytes())
-    for name in ("reader.html", "library.html", "sw.js"):
+    for name in ("reader.html", "library.html", "tabs.html", "qireader.html", "sw.js"):
         digest.update((web / name).read_bytes())
     script = (web / "sw.js").read_text(encoding="utf-8")
     return script.replace("/*PWA_CONFIG*/", "const BUILD = " + json.dumps(digest.hexdigest()[:16]) + ";\nconst ASSETS = " + json.dumps(files) + ";")
@@ -70,7 +71,7 @@ def get(handler, path):
         handler._send(200, worker().encode(), "text/javascript; charset=utf-8")
     elif path == "/manifest.webmanifest":
         handler._file(config.WEB / "pwa" / "manifest.webmanifest", ctype="application/manifest+json")
-    elif path in ("/pwa/shell/library", "/pwa/shell/reader"):
+    elif path in ("/pwa/shell/library", "/pwa/shell/reader", "/pwa/shell/qireader", "/pwa/shell/tabs"):
         # No document ID, CSRF token, account state or server settings in these templates.
         page = (config.WEB / (path.rsplit("/", 1)[1] + ".html")).read_text(encoding="utf-8")
         handler._send(200, i18n.inject(page).encode(), "text/html; charset=utf-8")
