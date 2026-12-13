@@ -5290,5 +5290,13 @@
   "文献已在库中": "Already in the Library",
   "文献已在库中，已重新加入准备队列": "Already in the Library; added back to the queue",
   "文献已在库中，无需重复导入": "Already in the Library; no need to import again",
-  "在列表中定位": "Locate in list"
+  "在列表中定位": "Locate in list",
+  "请粘贴该 X 文章对应的推文链接（含 /status/ 编号），暂不支持单独的 /i/article/ 链接。": "Paste the companion X post URL (containing /status/<id>); standalone /i/article/ links are not supported.",
+  "暂只支持导入单条 X 推文或文章链接（形如 https://x.com/用户名/status/编号）。": "Only individual X post or article URLs (such as https://x.com/user/status/id) can be imported.",
+  "正在获取 X 文章内容": "Fetching X post content",
+  "无法获取该 X 推文或文章（可能已删除、受保护或网络受限）": "Could not fetch this X post or article (it may be deleted, protected, or unreachable).",
+  "该 X 推文没有可导入的正文内容。": "This X post has no importable text or media content.",
+  "X 原文": "Original on X",
+  "在 X 查看视频或动图": "View video or GIF on X",
+  "图片推文": "Image post"
 }

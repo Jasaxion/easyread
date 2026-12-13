@@ -291,6 +291,9 @@ def fetch(ref: str) -> tuple[bytes, str, dict]:
         m = re.search(r"(PMC\d+)", ref)
         if m and "ncbi.nlm.nih.gov" in low:
             return _from_s2(s2_lookup("PMCID:" + m.group(1)), m.group(1))
+        from ..weblog import xpost
+        if xpost.is_x_url(ref):
+            raise SourceError(tr("这个网页里没找到能下载的 PDF。可能需要登录或订阅，请下载后拖进来"))
         try:
             direct = _direct_pdf_url(ref)
             if direct:

@@ -60,9 +60,17 @@ def render(url: str) -> str:
     return result.stdout.decode('utf-8', 'replace')
 
 
+def canonical_url(url: str) -> str:
+    from . import xpost
+    return xpost.canonical_url(url)
+
+
 def fetch(url: str, *, progress=None, cancel=None):
     if urlparse(url).scheme not in ('http', 'https'):
         raise ValueError('博客导入只支持 HTTP / HTTPS 链接。')
+    from . import xpost
+    if xpost.is_x_url(url):
+        return xpost.fetch(url, progress=progress, cancel=cancel)
     data, ctype, final = sources._get(url, 'text/html,application/xhtml+xml', 30, MAX_HTML)
     if 'html' not in ctype.lower() and not data.lstrip().lower().startswith((b'<!doctype html', b'<html')):
         raise ValueError('这个链接不是 HTML 网页。')
