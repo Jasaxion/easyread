@@ -82,36 +82,14 @@
       </select>
     </div>
 
-    <div class="qr-auth-tabs" role="tablist" aria-label="登录方式">
-      <button type="button" role="tab" class="qr-tab active" data-auth-mode="password" aria-selected="true">邮箱密码</button>
-      <button type="button" role="tab" class="qr-tab" data-auth-mode="code" aria-selected="false">登录码</button>
-      <button type="button" role="tab" class="qr-tab" data-auth-mode="cookie" aria-selected="false">Cookie 导入</button>
-    </div>
-
     <form id="qrLoginForm" class="qr-auth-form">
-      <div class="qr-auth-panel" data-panel="password">
-        <div class="qr-field">
-          <label for="qrEmailInput">邮箱</label>
-          <input id="qrEmailInput" class="input" type="email" autocomplete="username" placeholder="name@example.com">
-        </div>
-        <div class="qr-field">
-          <label for="qrPasswordInput">密码</label>
-          <input id="qrPasswordInput" class="input" type="password" autocomplete="current-password" placeholder="输入 QiReader 登录密码">
-        </div>
+      <div class="qr-field">
+        <label for="qrEmailInput">邮箱</label>
+        <input id="qrEmailInput" class="input" type="email" autocomplete="username" placeholder="name@example.com">
       </div>
-
-      <div class="qr-auth-panel" data-panel="code" hidden>
-        <div class="qr-field">
-          <label for="qrCodeInput">6 位登录码</label>
-          <input id="qrCodeInput" class="input" type="text" inputmode="numeric" autocomplete="one-time-code" placeholder="输入邮件收到的登录码">
-        </div>
-      </div>
-
-      <div class="qr-auth-panel" data-panel="cookie" hidden>
-        <div class="qr-field">
-          <label for="qrCookieInput">浏览器 Cookie</label>
-          <textarea id="qrCookieInput" class="input qr-cookie-area" rows="4" placeholder="若你使用第三方或免密登录，可从浏览器开发者工具复制请求头中的 Cookie 粘贴至此"></textarea>
-        </div>
+      <div class="qr-field">
+        <label for="qrPasswordInput">密码</label>
+        <input id="qrPasswordInput" class="input" type="password" autocomplete="current-password" placeholder="输入 QiReader 登录密码">
       </div>
 
       <p class="qr-form-error" id="qrAuthError" role="alert" hidden></p>
@@ -121,6 +99,15 @@
         <a class="btn line" href="https://www.qireader.com.cn" target="_blank" rel="noopener noreferrer">打开 QiReader 官网</a>
       </div>
     </form>
+
+    <details class="qr-cookie-details" id="qrCookieDetails">
+      <summary>使用浏览器 Cookie 登录（可选）</summary>
+      <div class="qr-field qr-cookie-field">
+        <label for="qrCookieInput">浏览器 Cookie</label>
+        <textarea id="qrCookieInput" class="input qr-cookie-area" rows="3" placeholder="若你使用第三方或免密登录，可从浏览器开发者工具复制请求头中的 Cookie 粘贴至此"></textarea>
+      </div>
+      <button type="button" class="btn sm line" id="qrCookieLoginBtn">导入 Cookie 并登录</button>
+    </details>
 
     <footer class="qr-auth-note">
       <p>会话 Cookie 仅保存在当前 EasyRead 服务私有目录（权限 0600），随时可一键退出清除。</p>

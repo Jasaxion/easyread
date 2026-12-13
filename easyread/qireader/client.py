@@ -87,15 +87,17 @@ def _dict_to_cookie(d: dict) -> http.cookiejar.Cookie:
 
 
 def _normalize_user(raw) -> dict | None:
+    if isinstance(raw, dict) and isinstance(raw.get("result"), dict):
+        raw = raw["result"]
     if not isinstance(raw, dict):
         return None
-    if not any(raw.get(k) for k in ("id", "email", "name", "username", "nickname")):
+    if not any(raw.get(k) for k in ("id", "email", "displayName", "name", "username", "nickname")):
         return None
     return {
         "id": str(raw.get("id") or ""),
         "email": str(raw.get("email") or ""),
-        "name": str(raw.get("name") or raw.get("nickname") or raw.get("username") or raw.get("email") or ""),
-        "plan": str(raw.get("plan") or raw.get("tier") or ""),
+        "name": str(raw.get("displayName") or raw.get("name") or raw.get("nickname") or raw.get("username") or raw.get("email") or ""),
+        "plan": str(raw.get("plan") if raw.get("plan") is not None else (raw.get("tier") or "")),
     }
 
 
@@ -285,9 +287,12 @@ class QiReaderClient:
         if not raw or not raw.strip():
             return {}
         try:
-            return json.loads(raw.decode("utf-8", "replace"))
+            parsed = json.loads(raw.decode("utf-8", "replace"))
         except json.JSONDecodeError:
             return {"raw": raw.decode("utf-8", "replace")}
+        if isinstance(parsed, dict) and "result" in parsed:
+            return parsed["result"]
+        return parsed
 
     @staticmethod
     def _extract_error_message(body: str) -> str:
@@ -297,7 +302,7 @@ class QiReaderClient:
         try:
             obj = json.loads(text)
             if isinstance(obj, dict):
-                msg = obj.get("message") or obj.get("error") or obj.get("code")
+                msg = obj.get("detail") or obj.get("message") or obj.get("error") or obj.get("code")
                 if isinstance(msg, str) and msg.strip():
                     return msg.strip()
         except json.JSONDecodeError:
@@ -337,7 +342,12 @@ class QiReaderClient:
             self.jar.clear()
             self.user = None
             self._content_cache.clear()
-            resp = self._request_json("POST", "/api/session", {"email": email, "password": password})
+            try:
+                resp = self._request_json("POST", "/api/session", {"email": email, "password": password})
+            except QiReaderError as err:
+                if err.status in (400, 401):
+                    raise QiReaderError(tr("QiReader 邮箱或密码不正确"), status=401, auth_required=True) from None
+                raise
             user = _normalize_user(resp)
             if not user:
                 user = _normalize_user(self._request_json("GET", "/api/session/user"))
@@ -517,7 +527,14 @@ class QiReaderClient:
         uncategorized = [sub for sid, sub in sub_by_id.items() if sid not in assigned_subs]
         total_unread = sum(sub["unreadCount"] for sub in sub_by_id.values())
 
-        raw_tags = list(tags_resp.values()) if isinstance(tags_resp, dict) else (tags_resp if isinstance(tags_resp, list) else [])
+        if isinstance(tags_resp, dict) and isinstance(tags_resp.get("tags"), list):
+            raw_tags = tags_resp["tags"]
+        elif isinstance(tags_resp, dict):
+            raw_tags = list(tags_resp.values())
+        elif isinstance(tags_resp, list):
+            raw_tags = tags_resp
+        else:
+            raw_tags = []
         readlater_tag_id = ""
         user_tags = []
         for tag in raw_tags:
@@ -589,6 +606,8 @@ class QiReaderClient:
                         "url": str(att["url"]),
                         "mimeType": str(att.get("mimeType") or ""),
                     })
+            origin = item.get("origin") if isinstance(item.get("origin"), dict) else {}
+            thumb = re.sub(r"^https?:(https?://)", r"\1", str(item.get("thumbnail") or "").strip(), flags=re.I)
             entries.append({
                 "id": eid,
                 "title": str(item.get("title") or tr("（无标题）")),
@@ -601,15 +620,22 @@ class QiReaderClient:
                 "unread": int(item.get("status", 0) or 0) == 0,
                 "tagIds": [str(t) for t in (item.get("tagIds") or [])],
                 "isSaved": bool(item.get("isSaved")),
-                "thumbnail": str(item.get("thumbnail") or ""),
+                "thumbnail": thumb,
                 "subscriptionId": str(item.get("subscriptionId") or ""),
-                "feedId": str(item.get("feedId") or ""),
+                "feedId": str(item.get("feedId") or origin.get("feedId") or ""),
+                "feedTitle": str(item.get("feedTitle") or origin.get("title") or ""),
                 "attachments": attachments,
             })
+        if isinstance(resp, dict) and "hasMore" in resp:
+            is_end = not bool(resp["hasMore"])
+        elif isinstance(resp, dict):
+            is_end = bool(resp.get("end", len(entries) < safe_count))
+        else:
+            is_end = True
         return {
             "id": stream_id,
             "entries": entries,
-            "end": bool(resp.get("end", len(entries) < safe_count)) if isinstance(resp, dict) else True,
+            "end": is_end,
         }
 
     def entry_content(self, stream_id: str, entry_id: str, *, base_url: str = "") -> dict:

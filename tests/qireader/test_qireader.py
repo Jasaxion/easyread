@@ -72,6 +72,7 @@ class QiReaderSanitizerTest(unittest.TestCase):
             '<p style="color:red">Hello <a href="javascript:alert(2)">bad</a> '
             '<a href="/post/2">relative</a></p>'
             '<img width="1" height="1" src="https://tracker.example/pixel.gif">'
+            '<img src="https:https://img.jiemian.com/cover.png" alt="Jiemian">'
             '<img src="data:image/gif;base64,R0lGODlhAQABAAAAACw=" data-src="/img/cover.jpg" onerror="alert(3)" alt="Cover">'
             '</div>'
         )
@@ -86,6 +87,7 @@ class QiReaderSanitizerTest(unittest.TestCase):
         self.assertIn('href="https://blog.example.com/post/2"', cleaned)
         self.assertIn('target="_blank"', cleaned)
         self.assertIn('rel="noopener noreferrer"', cleaned)
+        self.assertIn('src="https://img.jiemian.com/cover.png"', cleaned)
         self.assertIn('src="https://blog.example.com/img/cover.jpg"', cleaned)
         self.assertIn('referrerpolicy="no-referrer"', cleaned)
         self.assertIn('loading="lazy"', cleaned)
@@ -127,12 +129,12 @@ class QiReaderClientTest(unittest.TestCase):
                 body = json.loads(data.decode("utf-8"))
                 self.assertEqual(body["email"], "reader@example.com")
                 _set_dummy_cookie(client, "qr_sess", "tok-pwd")
-                return 200, json.dumps({"id": "u1", "email": "reader@example.com"}).encode(), "application/json"
+                return 200, json.dumps({"result": {"id": "u1", "displayName": "ReaderDisplay", "email": "reader@example.com", "plan": 1}}).encode(), "application/json"
             if url.endswith("/api/session/code") and method == "POST":
                 _set_dummy_cookie(client, "qr_sess", "tok-code")
-                return 200, b"{}", "application/json"
+                return 200, b'{"result": {}}', "application/json"
             if url.endswith("/api/session/user") and method == "GET":
-                return 200, json.dumps({"id": "u1", "email": "reader@example.com", "name": "Reader"}).encode(), "application/json"
+                return 200, json.dumps({"result": {"id": "u1", "email": "reader@example.com", "displayName": "Reader"}}).encode(), "application/json"
             if url.endswith("/api/session") and method == "DELETE":
                 return 200, b"{}", "application/json"
             raise AssertionError(f"Unexpected call: {method} {url}")
@@ -198,9 +200,10 @@ class QiReaderClientTest(unittest.TestCase):
         def fake_fetch(url, *, method="GET", headers=None, data=None, timeout=20):
             captured_urls.append((method, url, data))
             if url.endswith("/api/session/user"):
-                return 200, json.dumps({"id": "u1", "email": "u@example.com"}).encode(), "application/json"
+                return 200, json.dumps({"result": {"id": "u1", "email": "u@example.com", "displayName": "U"}}).encode(), "application/json"
             if url.endswith("/api/subscriptions"):
-                return 200, json.dumps({
+                return 200, json.dumps({"result": {
+                    "version": 418,
                     "categories": [
                         {"id": "cat_all_99", "label": "!all"},
                         {"id": "cat_ai", "label": "AI 资讯"},
@@ -211,24 +214,28 @@ class QiReaderClientTest(unittest.TestCase):
                     ],
                     "subscriptionCategories": [
                         {"subscriptionId": "sub_1", "categoryId": "cat_ai"},
+                        {"subscriptionId": "sub_2", "categoryId": "cat_all_99"},
                     ],
-                }).encode(), "application/json"
+                }}).encode(), "application/json"
             if url.endswith("/api/tags"):
-                # QiReader returns an object map keyed by tag ID.
-                return 200, json.dumps({
-                    "tag_rl_7": {"id": "tag_rl_7", "label": "!readlater"},
-                    "tag_fav": {"id": "tag_fav", "label": "精选"},
-                }).encode(), "application/json"
+                # Live QiReader returns {"result": {"version": 20, "tags": [...]}}.
+                return 200, json.dumps({"result": {
+                    "version": 20,
+                    "tags": [
+                        {"id": "tag_rl_7", "label": "!readlater"},
+                        {"id": "tag_fav", "label": "精选"},
+                    ],
+                }}).encode(), "application/json"
             if url.endswith("/api/markers/unread/counts"):
-                return 200, json.dumps({
+                return 200, json.dumps({"result": {
                     "unreadCounts": [
                         {"subscriptionId": "sub_1", "count": 4},
                         {"subscriptionId": "sub_2", "count": 2},
                     ]
-                }).encode(), "application/json"
+                }}).encode(), "application/json"
             if "/api/streams/tag-tag_rl_7" in url:
                 self.assertIn("unreadOnly=false", url)
-                return 200, json.dumps({
+                return 200, json.dumps({"result": {
                     "id": "tag-tag_rl_7",
                     "entries": [
                         {
@@ -237,12 +244,14 @@ class QiReaderClientTest(unittest.TestCase):
                             "url": "https://example.com/later",
                             "status": 1,
                             "tagIds": ["tag_rl_7"],
-                            "subscriptionId": "sub_1",
-                            "timestamp": "1700000001",
+                            "origin": {"feedId": "f1"},
+                            "thumbnail": "https:https://cdn.example.com/a.png",
+                            "publishedAt": 1797162336000,
+                            "timestamp": "1797164491262554121",
                         }
                     ],
-                    "end": True,
-                }).encode(), "application/json"
+                    "hasMore": True,
+                }}).encode(), "application/json"
             raise AssertionError(f"Unexpected call: {method} {url}")
 
         with mock.patch.object(client, "_fetch_raw", side_effect=fake_fetch):
@@ -260,6 +269,9 @@ class QiReaderClientTest(unittest.TestCase):
             st = client.stream("tag-tag_rl_7", unread_only=True)
             self.assertEqual(len(st["entries"]), 1)
             self.assertFalse(st["entries"][0]["unread"])
+            self.assertEqual(st["entries"][0]["feedId"], "f1")
+            self.assertEqual(st["entries"][0]["thumbnail"], "https://cdn.example.com/a.png")
+            self.assertFalse(st["end"])
 
     def test_extract_full_text_blocks_private_urls(self):
         client = QiReaderClient(self.session_path)

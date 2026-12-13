@@ -204,6 +204,7 @@ def is_public_http_url(url: str) -> bool:
 
 def _safe_url(raw: str, base_url: str, *, allow_anchor: bool = False, allow_data_image: bool = False) -> str:
     cleaned = re.sub(r"[\x00-\x20]", "", str(raw or "")).strip()
+    cleaned = re.sub(r"^https?:(https?://)", r"\1", cleaned, flags=re.I)
     if not cleaned:
         return ""
     if allow_anchor and cleaned.startswith("#"):

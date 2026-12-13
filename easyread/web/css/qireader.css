@@ -230,9 +230,31 @@
   color: var(--ink-2);
 }
 
+.qr-cookie-details {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--rule);
+  font-size: 13px;
+  color: var(--ink-2);
+}
+
+.qr-cookie-details summary {
+  cursor: pointer;
+  user-select: none;
+  color: var(--ink-2);
+}
+
+.qr-cookie-details summary:hover {
+  color: var(--ink);
+}
+
+.qr-cookie-field {
+  margin-top: 10px;
+}
+
 .qr-cookie-area {
   resize: vertical;
-  min-height: 84px;
+  min-height: 76px;
   font-family: var(--mono);
   font-size: 12px;
 }

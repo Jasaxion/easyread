@@ -120,7 +120,7 @@ test("qireader/app.js handles login mode switch, feed rendering, entry auto-read
   const ids = [
     "qrAlert", "qrLoadingView", "qrAuthView", "qrWorkspaceView", "qrAccountChip", "qrNavToggle",
     "qrHostSelect", "qrAuthError", "qrLoginForm", "qrLoginSubmit", "qrEmailInput", "qrPasswordInput",
-    "qrCodeInput", "qrCookieInput", "qrUserName", "qrUserHost", "qrAllBtn", "qrAllCount",
+    "qrCookieInput", "qrCookieLoginBtn", "qrUserName", "qrUserHost", "qrAllBtn", "qrAllCount",
     "qrReadLaterBtn", "qrFeedFilter", "qrFeedsTree", "qrStreamTitle", "qrStreamMeta", "qrOrderBtn",
     "qrRefreshStreamBtn", "qrRefreshFeedsBtn", "qrMarkAllReadBtn", "qrEntryFilter", "qrEntryList",
     "qrLoadMoreWrap", "qrLoadMoreBtn", "qrLogoutBtn", "qrReaderBar", "qrReaderEmpty", "qrArticleView",
@@ -205,10 +205,10 @@ test("qireader/app.js handles login mode switch, feed rendering, entry auto-read
             label: "AI",
             streamId: "category-f1",
             unreadCount: 1,
-            subscriptions: [{ id: "s1", title: "DeepMind Blog", streamId: "subscription-s1", unreadCount: 1 }],
+            subscriptions: [{ id: "s1", feedId: "feed_dm", title: "DeepMind Blog", streamId: "subscription-s1", unreadCount: 1 }],
           }],
           uncategorized: [],
-          subscriptions: [{ id: "s1", title: "DeepMind Blog", streamId: "subscription-s1", unreadCount: 1 }],
+          subscriptions: [{ id: "s1", feedId: "feed_dm", title: "DeepMind Blog", streamId: "subscription-s1", unreadCount: 1 }],
           tags: [],
         };
       }
@@ -222,11 +222,13 @@ test("qireader/app.js handles login mode switch, feed rendering, entry auto-read
             summary: "Summary text",
             url: "https://deepmind.google/agents",
             author: "Team",
-            publishedAt: "2026-10-12T00:00:00Z",
-            timestamp: "1760227200000",
+            publishedAt: 1797162336000,
+            crawledAt: 1797164491262,
+            timestamp: "1797164491262554121",
             unread: true,
             tagIds: [],
-            subscriptionId: "s1",
+            subscriptionId: "",
+            feedId: "feed_dm",
             savedPaperId: "",
             attachments: [],
           }],
@@ -257,24 +259,25 @@ test("qireader/app.js handles login mode switch, feed rendering, entry auto-read
   vm.runInNewContext(read("js/qireader/app.js"), sandbox);
 
   const ctrl = sandbox.window.PR.createQiReaderController();
-  // 1. Login mode switching toggles active tab & visible panel.
-  ctrl.setAuthMode("cookie");
-  assert.equal(ctrl.state.authMode, "cookie");
-  assert.equal(authPanels.find((p) => p.dataset.panel === "cookie").hidden, false);
-  assert.equal(authPanels.find((p) => p.dataset.panel === "password").hidden, true);
-
-  // 2. Init loads bootstrap + default stream + renders folders.
+  // 1. Init loads bootstrap + default stream + renders folders.
   await ctrl.init();
   assert.equal(ctrl.state.connected, true);
   assert.equal(byId.get("qrWorkspaceView").hidden, false);
   assert.equal(byId.get("qrFeedsTree").children.length, 1);
   assert.equal(ctrl.state.entries.length, 1);
 
-  // 3. Selecting an unread entry fetches RSS HTML and auto-marks read.
+  // 2. Selecting an unread entry resolves feed via origin.feedId, fetches RSS HTML, and decrements sub unread count.
   await ctrl.openEntry("e1");
   assert.equal(ctrl.state.entries[0].unread, false);
+  assert.equal(byId.get("qrArticleFeed").textContent, "DeepMind Blog");
+  assert.equal(ctrl.state.subsById.get("s1").unreadCount, 0);
   assert.equal(byId.get("qrArticleBody").innerHTML, "<p>RSS body content</p>");
   assert.ok(apiCalls.some((c) => c.url === "/api/qireader/mark-read"));
+
+  // 3. Mark-all-read preserves full 19-digit timestamp cursor without IEEE-754 precision loss.
+  await ctrl.markStreamAllRead();
+  const markAllCall = apiCalls.filter((c) => c.url === "/api/qireader/mark-read").pop();
+  assert.equal(markAllCall.body.as_of, "1797164491262554121");
 
   // 4. Full-text toggle fetches full text and toggles cleanly back to RSS HTML.
   await ctrl.toggleFullText();

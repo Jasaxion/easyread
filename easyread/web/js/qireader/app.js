@@ -18,9 +18,9 @@ window.PR = window.PR || {};
       connected: false,
       host: "https://www.qireader.com.cn",
       user: null,
-      authMode: "password",
       bootstrap: null,
       subsById: new Map(),
+      subsByFeedId: new Map(),
       activeStreamId: "",
       activeStreamTitle: "",
       activeStreamType: "all", // all | readlater | category | subscription | tag
@@ -81,23 +81,6 @@ window.PR = window.PR || {};
       PR.$$("#qrFontSeg button").forEach((b) => b.classList.toggle("active", b.dataset.font === state.prefs.font));
     }
 
-    function setAuthMode(mode) {
-      state.authMode = mode;
-      PR.$$(".qr-auth-tabs .qr-tab").forEach((btn) => {
-        const active = btn.dataset.authMode === mode;
-        btn.classList.toggle("active", active);
-        btn.setAttribute("aria-selected", active ? "true" : "false");
-      });
-      PR.$$(".qr-auth-panel").forEach((panel) => {
-        panel.hidden = panel.dataset.panel !== mode;
-      });
-      const err = $("#qrAuthError");
-      if (err) {
-        err.hidden = true;
-        err.textContent = "";
-      }
-    }
-
     function showAuthView(message) {
       state.connected = false;
       $("#qrLoadingView").hidden = true;
@@ -107,12 +90,10 @@ window.PR = window.PR || {};
       $("#qrNavToggle").hidden = true;
       const hostSel = $("#qrHostSelect");
       if (hostSel && state.host) hostSel.value = state.host;
-      if (message) {
-        const err = $("#qrAuthError");
-        if (err) {
-          err.textContent = message;
-          err.hidden = false;
-        }
+      const err = $("#qrAuthError");
+      if (err) {
+        err.textContent = message || "";
+        err.hidden = !message;
       }
     }
 
@@ -141,18 +122,28 @@ window.PR = window.PR || {};
     function formatEntryTime(raw) {
       if (!raw) return "";
       let iso = raw;
-      if (typeof raw === "number" || /^\d+$/.test(String(raw))) {
-        let num = Number(raw);
-        if (num < 1e12) num *= 1000;
+      const text = String(raw).trim();
+      if (/^\d+$/.test(text)) {
+        // Ignore 19-digit nanosecond cursor timestamps; convert 10-digit sec or 13-digit ms epochs.
+        if (text.length > 14) return "";
+        let num = Number(text);
+        if (text.length <= 10) num *= 1000;
         iso = new Date(num).toISOString();
       }
       return PR.relTime(iso) || PR.shortTime(iso) || "";
     }
 
+    function subForEntry(entry) {
+      if (!entry) return null;
+      return (entry.subscriptionId && state.subsById.get(entry.subscriptionId)) ||
+        (entry.feedId && state.subsByFeedId.get(entry.feedId)) ||
+        null;
+    }
+
     function feedTitleFor(entry) {
-      if (entry.feedTitle) return entry.feedTitle;
-      const sub = state.subsById.get(entry.subscriptionId);
+      const sub = subForEntry(entry);
       if (sub) return sub.title;
+      if (entry.feedTitle) return entry.feedTitle;
       if (entry.url) {
         try { return new URL(entry.url).hostname; } catch (_) { /* ignore */ }
       }
@@ -333,7 +324,7 @@ window.PR = window.PR || {};
         top.append(PR.el("span", { class: "qr-entry-feed", text: feedTitleFor(entry) }));
         if (entry.savedPaperId) top.append(PR.el("span", { class: "qr-entry-tag saved", text: PR.t("已入库") }));
         if (isReadLater(entry)) top.append(PR.el("span", { class: "qr-entry-tag later", text: PR.t("稍后读") }));
-        const timeStr = formatEntryTime(entry.publishedAt || entry.timestamp);
+        const timeStr = formatEntryTime(entry.publishedAt || entry.crawledAt);
         if (timeStr) top.append(PR.el("span", { text: timeStr }));
         card.append(top);
         card.append(PR.el("div", { class: "qr-entry-title", text: entry.title }));
@@ -495,7 +486,7 @@ window.PR = window.PR || {};
         authorEl.hidden = !entry.author;
       }
       const timeEl = $("#qrArticleTime");
-      if (timeEl) timeEl.textContent = formatEntryTime(entry.publishedAt || entry.timestamp);
+      if (timeEl) timeEl.textContent = formatEntryTime(entry.publishedAt || entry.crawledAt);
       $("#qrArticleTitle").textContent = entry.title || "";
 
       const attWrap = $("#qrArticleAttachments");
@@ -572,8 +563,8 @@ window.PR = window.PR || {};
       }
     }
 
-    function adjustSubUnread(subId, delta) {
-      const sub = state.subsById.get(subId);
+    function adjustSubUnread(entry, delta) {
+      const sub = subForEntry(entry);
       if (!sub) return;
       sub.unreadCount = Math.max(0, (sub.unreadCount || 0) + delta);
       renderFeedsTree();
@@ -584,7 +575,7 @@ window.PR = window.PR || {};
       const prev = entry.unread;
       if (prev === makeUnread) return;
       entry.unread = makeUnread;
-      adjustSubUnread(entry.subscriptionId, makeUnread ? 1 : -1);
+      adjustSubUnread(entry, makeUnread ? 1 : -1);
       renderEntryList();
       if (state.selectedEntryId === entry.id) updateReaderActionButtons(entry);
       try {
@@ -596,7 +587,7 @@ window.PR = window.PR || {};
         if (!silent) PR.toast(makeUnread ? PR.t("已标为未读") : PR.t("已标为已读"));
       } catch (err) {
         entry.unread = prev;
-        adjustSubUnread(entry.subscriptionId, prev ? 1 : -1);
+        adjustSubUnread(entry, prev ? 1 : -1);
         renderEntryList();
         if (state.selectedEntryId === entry.id) updateReaderActionButtons(entry);
         if (!handleAuthError(err) && !silent) PR.toast(err.message);
@@ -686,7 +677,7 @@ window.PR = window.PR || {};
               url: entry.url,
               author: entry.author,
               summary: entry.summary,
-              publishedAt: entry.publishedAt || entry.timestamp,
+              publishedAt: entry.publishedAt || entry.crawledAt || "",
               feedTitle: feedTitleFor(entry),
             },
           },
@@ -719,13 +710,22 @@ window.PR = window.PR || {};
         : true;
       if (!ok) return;
 
-      const newestTs = state.entries.reduce((acc, e) => {
-        const t = Number(e.timestamp || 0);
-        return t > acc ? t : acc;
-      }, 0);
+      // Preserve full 19-digit cursor string precision via BigInt rather than IEEE-754 Number.
+      let newestTs = "";
+      for (const e of state.entries) {
+        const ts = String(e.timestamp || "").trim();
+        if (!ts) continue;
+        if (!newestTs) {
+          newestTs = ts;
+        } else if (/^\d+$/.test(ts) && /^\d+$/.test(newestTs)) {
+          if (BigInt(ts) > BigInt(newestTs)) newestTs = ts;
+        } else if (ts > newestTs) {
+          newestTs = ts;
+        }
+      }
       const body = state.activeStreamType === "subscription"
-        ? { type: "subscription", subscription_id: state.activeStreamRawId, as_of: newestTs || "" }
-        : { type: "category", category_id: state.activeStreamRawId || state.bootstrap?.allCategoryId || "", as_of: newestTs || "" };
+        ? { type: "subscription", subscription_id: state.activeStreamRawId, as_of: newestTs }
+        : { type: "category", category_id: state.activeStreamRawId || state.bootstrap?.allCategoryId || "", as_of: newestTs };
 
       try {
         await PR.api("/api/qireader/mark-read", { method: "POST", body });
@@ -789,7 +789,11 @@ window.PR = window.PR || {};
       state.user = data.user || null;
       state.bootstrap = data;
       state.subsById.clear();
-      for (const sub of data.subscriptions || []) state.subsById.set(sub.id, sub);
+      state.subsByFeedId.clear();
+      for (const sub of data.subscriptions || []) {
+        state.subsById.set(sub.id, sub);
+        if (sub.feedId) state.subsByFeedId.set(sub.feedId, sub);
+      }
       showWorkspaceView();
       renderFeedsTree();
 
@@ -806,31 +810,18 @@ window.PR = window.PR || {};
       return true;
     }
 
-    async function submitLogin(e) {
-      if (e) e.preventDefault();
+    async function runLogin(body, triggerBtn) {
       const errBox = $("#qrAuthError");
-      const btn = $("#qrLoginSubmit");
       if (errBox) {
         errBox.hidden = true;
         errBox.textContent = "";
       }
-      const host = $("#qrHostSelect")?.value || state.host;
-      const body = { mode: state.authMode, host };
-      if (state.authMode === "password") {
-        body.email = ($("#qrEmailInput")?.value || "").trim();
-        body.password = $("#qrPasswordInput")?.value || "";
-      } else if (state.authMode === "code") {
-        body.code = ($("#qrCodeInput")?.value || "").trim();
-      } else {
-        body.cookie = ($("#qrCookieInput")?.value || "").trim();
-      }
-      if (btn) btn.disabled = true;
+      if (triggerBtn) triggerBtn.disabled = true;
       try {
         const res = await PR.api("/api/qireader/login", { method: "POST", body });
         if (res.token) PR.token = res.token;
-        state.host = res.host || host;
+        state.host = res.host || body.host || state.host;
         if ($("#qrPasswordInput")) $("#qrPasswordInput").value = "";
-        if ($("#qrCodeInput")) $("#qrCodeInput").value = "";
         if ($("#qrCookieInput")) $("#qrCookieInput").value = "";
         await loadBootstrap();
         PR.toast(PR.t("已连接 QiReader"));
@@ -840,8 +831,28 @@ window.PR = window.PR || {};
           errBox.hidden = false;
         }
       } finally {
-        if (btn) btn.disabled = false;
+        if (triggerBtn) triggerBtn.disabled = false;
       }
+    }
+
+    async function submitLogin(e) {
+      if (e) e.preventDefault();
+      const host = $("#qrHostSelect")?.value || state.host;
+      await runLogin({
+        mode: "password",
+        host,
+        email: ($("#qrEmailInput")?.value || "").trim(),
+        password: $("#qrPasswordInput")?.value || "",
+      }, $("#qrLoginSubmit"));
+    }
+
+    async function submitCookieLogin() {
+      const host = $("#qrHostSelect")?.value || state.host;
+      await runLogin({
+        mode: "cookie",
+        host,
+        cookie: ($("#qrCookieInput")?.value || "").trim(),
+      }, $("#qrCookieLoginBtn"));
     }
 
     async function doLogout() {
@@ -866,10 +877,8 @@ window.PR = window.PR || {};
     }
 
     function bindEvents() {
-      PR.$$(".qr-auth-tabs .qr-tab").forEach((btn) => {
-        btn.addEventListener("click", () => setAuthMode(btn.dataset.authMode));
-      });
       $("#qrLoginForm")?.addEventListener("submit", submitLogin);
+      $("#qrCookieLoginBtn")?.addEventListener("click", () => void submitCookieLogin());
 
       $("#qrAllBtn")?.addEventListener("click", () => {
         if (state.bootstrap?.allStreamId) {
@@ -1049,8 +1058,8 @@ window.PR = window.PR || {};
     return {
       state,
       init,
-      setAuthMode,
       submitLogin,
+      submitCookieLogin,
       loadBootstrap,
       selectStream,
       openEntry,
@@ -1059,6 +1068,7 @@ window.PR = window.PR || {};
       toggleEntryRead,
       toggleReadLater,
       toggleZen,
+      markStreamAllRead,
     };
   }
 
