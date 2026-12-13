@@ -76,6 +76,6 @@
 }
 @media (max-width: 760px) {
   #librarySidebarBtn { display: inline-flex; }
-  .side.side-open { display: block; position: fixed; inset: var(--bar-h) auto 0 0; width: min(280px, 84vw); background: var(--surface); z-index: 62; }
-  #librarySideBackdrop { position: fixed; inset: var(--bar-h) 0 0; background: rgba(20,18,15,.24); z-index: 61; }
+  .side.side-open { display: block; position: absolute; inset: 0 auto 0 0; width: min(280px, 84vw); background: var(--surface); z-index: 62; }
+  #librarySideBackdrop { position: absolute; inset: 0; background: rgba(20,18,15,.24); z-index: 61; }
 }
