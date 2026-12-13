@@ -17,8 +17,16 @@ test("qireader.html loads real EasyRead assets in dependency order and library.h
   assert.ok(!html.includes("qrMcpEnabled"));
   assert.ok(!/beta/i.test(html), "qireader.html must not contain Beta badge");
   assert.ok(!html.includes("qr-article-foot"), "save actions should live at the top of the article, not footer");
+  assert.ok(!html.includes('class="brand"'), "qireader.html topbar should omit redundant EasyRead brand logo");
+  assert.ok(!html.includes('class="crumb"'), "qireader.html topbar should omit redundant QiReader crumb label");
   assert.ok(html.includes('id="qrMobileBackBtn"'), "mobile reading view needs a back-to-list button");
+  assert.ok(html.includes('class="qr-reader-bar-scroll"'), "reader bar actions should live inside dedicated scroll container");
+  assert.ok(html.indexOf('id="qrMobileBackBtn"') < html.indexOf('class="qr-reader-bar-scroll"'), "mobile back button must stay pinned outside scrollable reader bar actions");
   assert.ok(html.indexOf('id="qrSaveBtn"') < html.indexOf('id="qrArticleBody"'), "save buttons must appear above article body");
+  const css = read("css/qireader.css");
+  assert.ok(/\.qr-topbar\s*\{[^}]*position:\s*relative;[^}]*inset:\s*auto;/s.test(css), "qr-topbar must override fixed base.css topbar so reader/list headers are never covered");
+  assert.ok(/@media\s*\(max-width:\s*780px\)\s*\{[\s\S]*#qrListToggleBtn[\s\S]*\.qr-account-chip[\s\S]*display:\s*none\s*!important;/m.test(css), "mobile CSS must hide desktop-only list toggle and account chip");
+  assert.ok(/@media\s*\(max-width:\s*780px\)\s*\{[\s\S]*\.qr-workspace:not\(\.qr-mobile-reading\)\s*\.qr-list-pane\s*\{\s*display:\s*flex;/m.test(css), "mobile list view must remain visible even if desktop hideList was persisted");
   const deps = [
     "common/i18n.js",
     "common/util.js",
@@ -565,4 +573,237 @@ test("createQiReaderRecentCache enforces fixed stream count & 2 MB body byte LRU
   await cache.clear();
   assert.equal(backend.streams.size, 0);
   assert.equal(backend.bodies.size, 0);
+});
+
+test("qireader/app.js supports mobile swipe-to-list, history back, guarded scrolling, and drawer swipe", async () => {
+  class TouchEl {
+    constructor(tag = "div", id = "") {
+      this.tagName = tag.toUpperCase();
+      this.id = id;
+      this.hidden = false;
+      this.disabled = false;
+      this.value = "";
+      this.checked = true;
+      this.scrollTop = 0;
+      this.scrollWidth = 0;
+      this.clientWidth = 0;
+      this.parentElement = null;
+      this.dataset = {};
+      this.listeners = new Map();
+      this.children = [];
+      this._text = "";
+      this._html = "";
+      this._classes = new Set();
+      this.style = { setProperty: () => {} };
+      this.classList = {
+        add: (c) => this._classes.add(c),
+        remove: (c) => this._classes.delete(c),
+        toggle: (c, v) => (v === undefined ? (this._classes.has(c) ? (this._classes.delete(c), false) : (this._classes.add(c), true)) : (v ? this._classes.add(c) : this._classes.delete(c), Boolean(v))),
+        contains: (c) => this._classes.has(c),
+      };
+    }
+    get textContent() { return this._text; }
+    set textContent(v) { this._text = String(v); }
+    get innerHTML() { return this._html; }
+    set innerHTML(v) { this._html = String(v); if (!v) this.children = []; }
+    get childNodes() { return this.children; }
+    setAttribute() {}
+    addEventListener(ev, fn) {
+      if (!this.listeners.has(ev)) this.listeners.set(ev, []);
+      this.listeners.get(ev).push(fn);
+    }
+    emit(ev, payload) {
+      for (const fn of this.listeners.get(ev) || []) fn(payload);
+    }
+    append(...nodes) {
+      for (const n of nodes) {
+        if (n && n.isFragment) this.children.push(...n.children);
+        else if (n) { n.parentElement = this; this.children.push(n); }
+      }
+    }
+    contains(target) { return target === this || this.children.includes(target); }
+  }
+
+  const els = new Map();
+  const getEl = (id) => {
+    if (!els.has(id)) els.set(id, new TouchEl("div", id));
+    return els.get(id);
+  };
+  const winListeners = new Map();
+  let now = 10000;
+  let selectionText = "";
+  const historyEvents = [];
+  const historyApi = {
+    pushState: (state) => { historyEvents.push({ type: "push", state }); },
+    back: () => {
+      historyEvents.push({ type: "back" });
+      for (const fn of winListeners.get("popstate") || []) fn({});
+    },
+  };
+
+  const PR = {
+    t: (s, vars) => (vars ? s.replace(/\{(\w+)\}/g, (_, k) => String(vars[k])) : s),
+    esc: (s) => String(s || ""),
+    icon: () => "<svg/>",
+    relTime: () => "刚刚",
+    shortTime: () => "10月12日",
+    $: (sel) => (sel.startsWith("#") ? getEl(sel.slice(1)) : null),
+    $$: () => [],
+    el: (tag) => new TouchEl(tag),
+    ls: { get: (_, d) => d, set: () => {} },
+    toast: () => {},
+    navigateWorkspace: () => {},
+    api: async (url) => {
+      if (url.startsWith("/api/qireader/bootstrap")) {
+        return {
+          connected: true,
+          token: "tok1",
+          host: "https://www.qireader.com.cn",
+          user: { id: "u1", name: "MobileUser" },
+          allCategoryId: "c_all",
+          allStreamId: "category-c_all",
+          readLaterTagId: "t_rl",
+          readLaterStreamId: "tag-t_rl",
+          totalUnread: 2,
+          folders: [],
+          uncategorized: [{ id: "s1", feedId: "f1", title: "Feed", streamId: "subscription-s1", unreadCount: 2 }],
+          subscriptions: [{ id: "s1", feedId: "f1", title: "Feed", streamId: "subscription-s1", unreadCount: 2 }],
+          tags: [],
+          initialStream: {
+            id: "category-c_all",
+            end: true,
+            entries: [
+              { id: "e1", title: "One", summary: "S1", url: "https://example.com/1", unread: false, tagIds: [], subscriptionId: "s1", feedId: "f1", attachments: [] },
+              { id: "e2", title: "Two", summary: "S2", url: "https://example.com/2", unread: false, tagIds: [], subscriptionId: "s1", feedId: "f1", attachments: [] },
+            ],
+          },
+        };
+      }
+      if (url === "/api/qireader/entries") {
+        return { contents: { e1: "<p>Body 1</p>", e2: "<p>Body 2</p>" } };
+      }
+      if (url.startsWith("/api/qireader/stream?")) {
+        return { id: "category-c_all", end: true, entries: [] };
+      }
+      return { ok: true };
+    },
+  };
+
+  class MockDate extends Date {
+    static now() { return now; }
+  }
+
+  const sandbox = {
+    Date: MockDate,
+    window: {
+      PR,
+      __QR_NO_AUTO_INIT__: true,
+      innerWidth: 375,
+      history: historyApi,
+      getSelection: () => ({ toString: () => selectionText }),
+      getComputedStyle: (node) => ({ overflowX: node.overflowX || "visible" }),
+      addEventListener: (ev, fn) => {
+        if (!winListeners.has(ev)) winListeners.set(ev, []);
+        winListeners.get(ev).push(fn);
+      },
+      open: () => {},
+    },
+    document: {
+      readyState: "complete",
+      addEventListener: () => {},
+      createDocumentFragment: () => ({ isFragment: true, children: [], append(...n) { this.children.push(...n); }, get childNodes() { return this.children; } }),
+    },
+    URL,
+    URLSearchParams,
+    console,
+  };
+  sandbox.window.window = sandbox.window;
+  vm.runInNewContext(read("js/qireader/app.js"), sandbox);
+
+  const ctrl = sandbox.window.PR.createQiReaderController();
+  await ctrl.init();
+  const ws = getEl("qrWorkspaceView");
+  const readerPane = getEl("qrReaderPane");
+  const feedsPane = getEl("qrFeedsPane");
+  const bodyNode = new TouchEl("p");
+  bodyNode.parentElement = readerPane;
+
+  const dispatchSwipe = (el, target, x0, y0, x1, y1, opts = {}) => {
+    const startT = now;
+    el.emit("touchstart", { target, touches: opts.startTouches || [{ clientX: x0, clientY: y0 }] });
+    now = startT + (opts.moveDelay ?? 40);
+    el.emit("touchmove", { target, touches: opts.moveTouches || [{ clientX: (x0 + x1) / 2, clientY: (y0 + y1) / 2 }] });
+    now = startT + (opts.duration ?? 140);
+    el.emit("touchend", { target, changedTouches: [{ clientX: x1, clientY: y1 }] });
+  };
+
+  // 1. Opening e1 enters mobile reading and pushes history once; stepping to e2 does not push a second history state.
+  await ctrl.openEntry("e1");
+  assert.equal(ws.classList.contains("qr-mobile-reading"), true);
+  assert.equal(historyEvents.filter((h) => h.type === "push").length, 1);
+  await ctrl.openEntry("e2");
+  assert.equal(historyEvents.filter((h) => h.type === "push").length, 1);
+
+  // 2. Vertical scroll, multi-touch pinch, long-press hold, active selection, and table/pre/bar horizontal scrolls do NOT exit reading.
+  dispatchSwipe(readerPane, bodyNode, 220, 400, 200, 290);
+  assert.equal(ws.classList.contains("qr-mobile-reading"), true, "vertical scroll must not exit reading");
+
+  dispatchSwipe(readerPane, bodyNode, 260, 300, 140, 305, {
+    moveTouches: [{ clientX: 200, clientY: 300 }, { clientX: 180, clientY: 320 }],
+  });
+  assert.equal(ws.classList.contains("qr-mobile-reading"), true, "multi-touch pinch must not exit reading");
+
+  dispatchSwipe(readerPane, bodyNode, 260, 300, 140, 302, { moveDelay: 420, duration: 500 });
+  assert.equal(ws.classList.contains("qr-mobile-reading"), true, "long-press hold must not exit reading");
+
+  selectionText = "selected quote";
+  dispatchSwipe(readerPane, bodyNode, 260, 300, 140, 302);
+  assert.equal(ws.classList.contains("qr-mobile-reading"), true, "active text selection must not exit reading");
+  selectionText = "";
+
+  const tableEl = new TouchEl("table");
+  tableEl.parentElement = readerPane;
+  const tdEl = new TouchEl("td");
+  tdEl.parentElement = tableEl;
+  dispatchSwipe(readerPane, tdEl, 260, 300, 140, 302);
+  assert.equal(ws.classList.contains("qr-mobile-reading"), true, "swipe inside table must not exit reading");
+
+  const preEl = new TouchEl("pre");
+  preEl.parentElement = readerPane;
+  dispatchSwipe(readerPane, preEl, 260, 300, 140, 302);
+  assert.equal(ws.classList.contains("qr-mobile-reading"), true, "swipe inside pre must not exit reading");
+
+  const barEl = getEl("qrReaderBar");
+  barEl.parentElement = readerPane;
+  dispatchSwipe(readerPane, barEl, 260, 40, 140, 42);
+  assert.equal(ws.classList.contains("qr-mobile-reading"), true, "swipe inside reader bar must not exit reading");
+
+  // 3. Left-swipe returns to article list and pops pushed history state.
+  dispatchSwipe(readerPane, bodyNode, 280, 320, 184, 326);
+  assert.equal(ws.classList.contains("qr-mobile-reading"), false, "left-swipe should return to article list");
+  assert.equal(historyEvents.filter((h) => h.type === "back").length, 1);
+
+  // 4. Right-swipe also returns to article list cleanly.
+  await ctrl.openEntry("e1");
+  assert.equal(ws.classList.contains("qr-mobile-reading"), true);
+  dispatchSwipe(readerPane, bodyNode, 60, 320, 156, 315);
+  assert.equal(ws.classList.contains("qr-mobile-reading"), false, "right-swipe should also return to article list");
+
+  // 5. OS / browser popstate returns to article list without calling history.back() again.
+  await ctrl.openEntry("e1");
+  const backCountBefore = historyEvents.filter((h) => h.type === "back").length;
+  for (const fn of winListeners.get("popstate") || []) fn({});
+  assert.equal(ws.classList.contains("qr-mobile-reading"), false, "popstate should exit mobile reading");
+  assert.equal(historyEvents.filter((h) => h.type === "back").length, backCountBefore);
+
+  // 6. Clicking #qrMobileBackBtn returns to list, and #qrNavToggle opens feeds drawer even while reading.
+  await ctrl.openEntry("e1");
+  getEl("qrNavToggle").emit("click", {});
+  assert.equal(ws.classList.contains("qr-drawer-open"), true, "menu button should toggle feeds drawer while reading on mobile");
+  assert.equal(ws.classList.contains("qr-mobile-reading"), true, "menu button should not unexpectedly discard article view");
+  dispatchSwipe(feedsPane, feedsPane, 220, 260, 140, 264);
+  assert.equal(ws.classList.contains("qr-drawer-open"), false, "left-swipe on drawer should close mobile drawer");
+
+  getEl("qrMobileBackBtn").emit("click", {});
+  assert.equal(ws.classList.contains("qr-mobile-reading"), false, "mobile back button click should return to list");
 });

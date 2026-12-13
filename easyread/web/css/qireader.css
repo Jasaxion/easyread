@@ -10,8 +10,11 @@
 }
 
 .qr-topbar {
+  position: relative;
+  inset: auto;
   flex-shrink: 0;
   gap: 6px;
+  min-width: 0;
 }
 
 .qr-pane-btn[aria-pressed="false"] {
@@ -57,9 +60,9 @@
 .qr-type-popover {
   position: fixed;
   top: calc(var(--bar-h) + 6px);
-  right: 16px;
+  right: 12px;
   z-index: 60;
-  width: 280px;
+  width: min(280px, calc(100vw - 24px));
   padding: 14px 16px;
   border-radius: 12px;
   background: var(--surface);
@@ -484,6 +487,7 @@
 .qr-list-pane {
   display: flex;
   flex-direction: column;
+  min-width: 0;
   min-height: 0;
   background: var(--bg);
   border-right: 1px solid var(--rule);
@@ -652,6 +656,7 @@
 .qr-reader-pane {
   display: flex;
   flex-direction: column;
+  min-width: 0;
   min-height: 0;
   background: var(--bg);
 }
@@ -659,12 +664,21 @@
 .qr-reader-bar {
   flex-shrink: 0;
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   padding: 8px 16px;
   border-bottom: 1px solid var(--rule);
   background: var(--surface);
+  min-width: 0;
+}
+
+.qr-reader-bar-scroll {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
 }
 
 .qr-reader-bar-group {
@@ -707,6 +721,7 @@
 
 .qr-article {
   max-width: var(--qr-width, 740px);
+  min-width: 0;
   margin: 0 auto;
   font-size: var(--qr-fs, 17px);
   line-height: var(--qr-lh, 1.8);
@@ -789,6 +804,13 @@
 
 .qr-article-body {
   word-break: break-word;
+  overflow-wrap: anywhere;
+}
+
+.qr-article-body iframe,
+.qr-article-body video,
+.qr-article-body svg {
+  max-width: 100%;
 }
 
 .qr-article-body h1,
@@ -945,45 +967,117 @@
 }
 
 @media (max-width: 780px) {
+  .qr-topbar {
+    padding-inline: 10px;
+    gap: 6px;
+  }
+  html.pwa-standalone .qr-topbar {
+    padding-left: max(10px, env(safe-area-inset-left, 0px));
+    padding-right: max(10px, env(safe-area-inset-right, 0px));
+  }
+  #qrListToggleBtn,
+  .qr-account-chip {
+    display: none !important;
+  }
+  .qr-topbar .qr-lib-link {
+    height: 30px;
+    padding: 0 9px;
+    font-size: 12.5px;
+  }
+  #qrTypeBtn {
+    height: 30px;
+    min-width: 34px;
+  }
   .qr-workspace {
     grid-template-columns: minmax(0, 1fr);
+  }
+  .qr-workspace:not(.qr-mobile-reading) .qr-list-pane {
+    display: flex;
   }
   .qr-workspace.qr-mobile-reading .qr-list-pane {
     display: none;
   }
+  .qr-workspace.qr-mobile-reading .qr-reader-pane {
+    display: flex;
+  }
   .qr-workspace:not(.qr-mobile-reading) .qr-reader-pane {
     display: none;
   }
-  .qr-mobile-back {
+  .qr-feeds {
+    width: min(284px, 84vw);
+  }
+  .qr-nav-item {
+    min-height: 36px;
+  }
+  .qr-list-head {
+    padding: 10px 12px 8px;
+    gap: 7px;
+  }
+  .qr-list-controls .btn.sm {
+    height: 28px;
+  }
+  .qr-reader-bar .qr-mobile-back {
     display: inline-flex;
+    flex-shrink: 0;
+    height: 30px;
+    padding: 0 11px;
+    font-weight: 600;
+    color: var(--accent);
+    background: var(--accent-soft);
   }
   #qrZenBtn {
     display: none;
   }
   .qr-reader-bar {
     flex-wrap: nowrap;
+    padding: 7px 10px;
+    gap: 8px;
+  }
+  .qr-reader-bar-scroll {
+    flex-wrap: nowrap;
     overflow-x: auto;
-    padding: 8px 12px;
     scrollbar-width: none;
     -webkit-overflow-scrolling: touch;
   }
-  .qr-reader-bar::-webkit-scrollbar {
+  .qr-reader-bar-scroll::-webkit-scrollbar {
+    display: none;
+  }
+  .qr-reader-bar-scroll .grow {
     display: none;
   }
   .qr-reader-bar-group {
     flex-wrap: nowrap;
     flex-shrink: 0;
   }
+  .qr-reader-bar-scroll .btn.sm {
+    height: 30px;
+    padding: 0 10px;
+  }
   .qr-reader-scroll {
     padding: 18px 16px calc(64px + env(safe-area-inset-bottom, 0px));
+  }
+  .qr-article-title {
+    font-size: 1.35em;
+    line-height: 1.35;
   }
   .qr-article-top-actions .btn {
     min-height: 34px;
     padding: 0 12px;
   }
+  .qr-auth-shell {
+    align-items: flex-start;
+    padding: 18px 12px;
+  }
+  .qr-auth-card {
+    padding: 20px 18px;
+  }
   .qr-page input,
   .qr-page select,
   .qr-page textarea {
     font-size: 16px;
+  }
+  .qr-page input:not([type="range"]):not([type="checkbox"]),
+  .qr-page select {
+    min-height: 36px;
   }
 }

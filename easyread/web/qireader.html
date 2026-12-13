@@ -23,8 +23,6 @@
 <header class="topbar qr-topbar">
   <button class="btn icon qr-pane-btn" id="qrNavToggle" type="button" aria-label="折叠或展开订阅栏" title="折叠或展开订阅栏（[）" aria-pressed="true" hidden></button>
   <button class="btn icon qr-pane-btn" id="qrListToggleBtn" type="button" aria-label="折叠或展开文章列表" title="折叠或展开文章列表（]）" aria-pressed="true" hidden></button>
-  <a class="brand" href="/" title="回文献库" aria-label="回文献库"><img class="mark" src="/web/favicon.svg" width="26" height="26" alt=""><span>Easy<b>Read</b></span></a>
-  <span class="crumb">QiReader</span>
   <span class="grow"></span>
   <span class="qr-account-chip" id="qrAccountChip" hidden></span>
   <button class="btn sm line" id="qrTypeBtn" type="button" aria-expanded="false" aria-controls="qrTypePopover" title="阅读排版">Aa</button>
@@ -181,18 +179,20 @@
 
   <main class="qr-reader-pane" id="qrReaderPane" aria-label="文章阅读区">
     <header class="qr-reader-bar" id="qrReaderBar" hidden>
-      <div class="qr-reader-bar-group">
-        <button type="button" class="btn sm line qr-mobile-back" id="qrMobileBackBtn">← 列表</button>
-        <button type="button" class="btn sm" id="qrZenBtn" title="专注阅读（Z）" aria-pressed="false">专注阅读</button>
-        <button type="button" class="btn sm" id="qrPrevBtn" title="上一篇（K）">上一篇</button>
-        <button type="button" class="btn sm" id="qrNextBtn" title="下一篇（J）">下一篇</button>
-      </div>
-      <span class="grow"></span>
-      <div class="qr-reader-bar-group">
-        <button type="button" class="btn sm" id="qrReadToggleBtn" title="切换已读状态（M）">标为未读</button>
-        <button type="button" class="btn sm" id="qrReadLaterToggleBtn" title="加入或取消稍后读（L）">稍后读</button>
-        <button type="button" class="btn sm" id="qrFullTextBtn" title="抓取原网页全文（F）">抓取全文</button>
-        <a class="btn sm" id="qrOriginalLink" href="#" target="_blank" rel="noopener noreferrer" title="在新标签打开原网页（V）">原网页</a>
+      <button type="button" class="btn sm line qr-mobile-back" id="qrMobileBackBtn">← 列表</button>
+      <div class="qr-reader-bar-scroll">
+        <div class="qr-reader-bar-group">
+          <button type="button" class="btn sm" id="qrZenBtn" title="专注阅读（Z）" aria-pressed="false">专注阅读</button>
+          <button type="button" class="btn sm" id="qrPrevBtn" title="上一篇（K）">上一篇</button>
+          <button type="button" class="btn sm" id="qrNextBtn" title="下一篇（J）">下一篇</button>
+        </div>
+        <span class="grow"></span>
+        <div class="qr-reader-bar-group">
+          <button type="button" class="btn sm" id="qrReadToggleBtn" title="切换已读状态（M）">标为未读</button>
+          <button type="button" class="btn sm" id="qrReadLaterToggleBtn" title="加入或取消稍后读（L）">稍后读</button>
+          <button type="button" class="btn sm" id="qrFullTextBtn" title="抓取原网页全文（F）">抓取全文</button>
+          <a class="btn sm" id="qrOriginalLink" href="#" target="_blank" rel="noopener noreferrer" title="在新标签打开原网页（V）">原网页</a>
+        </div>
       </div>
     </header>
 

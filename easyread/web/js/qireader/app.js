@@ -223,6 +223,210 @@ window.PR = window.PR || {};
     let prefetchQueue = [];
     const prefetchQueuedIds = new Set();
     let pumpingPrefetch = false;
+    let mobileHistoryPushed = false;
+    let ignoreNextPopstate = false;
+
+    function isMobileViewport() {
+      return typeof window !== "undefined" && Number(window.innerWidth || 0) > 0 && window.innerWidth <= 780;
+    }
+
+    function enterMobileReading() {
+      const ws = $("#qrWorkspaceView");
+      if (!ws) return;
+      const wasReading = ws.classList.contains("qr-mobile-reading");
+      ws.classList.add("qr-mobile-reading");
+      if (isMobileViewport() && !wasReading && !mobileHistoryPushed && typeof window.history?.pushState === "function") {
+        try {
+          window.history.pushState({ qrMobileReading: true }, "");
+          mobileHistoryPushed = true;
+        } catch (_) { /* ignore restricted history contexts */ }
+      }
+    }
+
+    function exitMobileReading(opts) {
+      const ws = $("#qrWorkspaceView");
+      if (!ws || !ws.classList.contains("qr-mobile-reading")) {
+        if (opts?.fromPopstate) mobileHistoryPushed = false;
+        return false;
+      }
+      ws.classList.remove("qr-mobile-reading");
+      if (state.selectedEntryId) {
+        patchSelectedEntryDOM(null, state.selectedEntryId, true);
+      }
+      if (opts?.fromPopstate) {
+        mobileHistoryPushed = false;
+      } else if (mobileHistoryPushed) {
+        mobileHistoryPushed = false;
+        if (!opts?.skipHistoryBack && typeof window.history?.back === "function") {
+          ignoreNextPopstate = true;
+          try {
+            window.history.back();
+          } catch (_) {
+            ignoreNextPopstate = false;
+          }
+        }
+      }
+      return true;
+    }
+
+    function hasActiveTextSelection() {
+      if (typeof window === "undefined" || typeof window.getSelection !== "function") return false;
+      try {
+        return String(window.getSelection()?.toString() || "").trim().length > 0;
+      } catch (_) {
+        return false;
+      }
+    }
+
+    function isHorizontallyScrollableTarget(target, boundary) {
+      let node = target || null;
+      while (node && node !== boundary) {
+        const tag = String(node.tagName || "").toUpperCase();
+        if (
+          node.id === "qrReaderBar" ||
+          node.classList?.contains?.("qr-reader-bar-scroll") ||
+          /^(PRE|TABLE|AUDIO|VIDEO|INPUT|TEXTAREA|SELECT|DIALOG)$/.test(tag)
+        ) {
+          return true;
+        }
+        const sw = Number(node.scrollWidth || 0);
+        const cw = Number(node.clientWidth || 0);
+        if (sw > cw + 4) {
+          const ox = typeof window !== "undefined" && typeof window.getComputedStyle === "function"
+            ? (window.getComputedStyle(node)?.overflowX || "")
+            : "";
+          if (ox === "auto" || ox === "scroll") return true;
+        }
+        node = node.parentElement || node.parentNode || null;
+      }
+      return false;
+    }
+
+    function bindMobileSwipeGestures() {
+      const readerPane = $("#qrReaderPane");
+      if (readerPane) {
+        let swipe = null;
+        readerPane.addEventListener("touchstart", (e) => {
+          const ws = $("#qrWorkspaceView");
+          if (!isMobileViewport() || !ws?.classList.contains("qr-mobile-reading")) {
+            swipe = null;
+            return;
+          }
+          if (!e.touches || e.touches.length !== 1) {
+            swipe = null;
+            return;
+          }
+          if (isHorizontallyScrollableTarget(e.target, readerPane) || hasActiveTextSelection()) {
+            swipe = null;
+            return;
+          }
+          const t = e.touches[0];
+          swipe = {
+            startX: Number(t.clientX || 0),
+            startY: Number(t.clientY || 0),
+            startAt: Date.now(),
+            moved: false,
+            lockedHorizontal: false,
+            aborted: false,
+          };
+        }, { passive: true });
+
+        readerPane.addEventListener("touchmove", (e) => {
+          if (!swipe || swipe.aborted) return;
+          if (!e.touches || e.touches.length !== 1 || hasActiveTextSelection()) {
+            swipe.aborted = true;
+            return;
+          }
+          const t = e.touches[0];
+          const dx = Number(t.clientX || 0) - swipe.startX;
+          const dy = Number(t.clientY || 0) - swipe.startY;
+          const elapsed = Date.now() - swipe.startAt;
+          if (!swipe.moved && elapsed > 380) {
+            swipe.aborted = true;
+            return;
+          }
+          if (Math.abs(dx) > 8 || Math.abs(dy) > 8) swipe.moved = true;
+          if (!swipe.lockedHorizontal && (Math.abs(dx) > 12 || Math.abs(dy) > 12)) {
+            if (Math.abs(dy) >= Math.abs(dx)) {
+              swipe.aborted = true;
+              return;
+            }
+            swipe.lockedHorizontal = true;
+          }
+        }, { passive: true });
+
+        readerPane.addEventListener("touchend", (e) => {
+          const current = swipe;
+          swipe = null;
+          if (!current || current.aborted) return;
+          if (!isMobileViewport() || !$("#qrWorkspaceView")?.classList.contains("qr-mobile-reading")) return;
+          const t = e.changedTouches && e.changedTouches[0];
+          if (!t || hasActiveTextSelection()) return;
+          const dx = Number(t.clientX || 0) - current.startX;
+          const dy = Number(t.clientY || 0) - current.startY;
+          const dt = Date.now() - current.startAt;
+          if (dt <= 650 && Math.abs(dx) >= 56 && Math.abs(dy) <= 48 && Math.abs(dx) >= Math.abs(dy) * 1.6) {
+            exitMobileReading();
+          }
+        }, { passive: true });
+
+        readerPane.addEventListener("touchcancel", () => {
+          swipe = null;
+        }, { passive: true });
+      }
+
+      const feedsPane = $("#qrFeedsPane");
+      if (feedsPane) {
+        let drawerSwipe = null;
+        feedsPane.addEventListener("touchstart", (e) => {
+          const ws = $("#qrWorkspaceView");
+          if (!ws?.classList.contains("qr-drawer-open") || !e.touches || e.touches.length !== 1) {
+            drawerSwipe = null;
+            return;
+          }
+          const t = e.touches[0];
+          drawerSwipe = {
+            startX: Number(t.clientX || 0),
+            startY: Number(t.clientY || 0),
+            startAt: Date.now(),
+            aborted: false,
+          };
+        }, { passive: true });
+
+        feedsPane.addEventListener("touchmove", (e) => {
+          if (!drawerSwipe || drawerSwipe.aborted) return;
+          if (!e.touches || e.touches.length !== 1) {
+            drawerSwipe.aborted = true;
+            return;
+          }
+          const t = e.touches[0];
+          const dx = Number(t.clientX || 0) - drawerSwipe.startX;
+          const dy = Number(t.clientY || 0) - drawerSwipe.startY;
+          if (Math.abs(dy) > 12 && Math.abs(dy) >= Math.abs(dx)) {
+            drawerSwipe.aborted = true;
+          }
+        }, { passive: true });
+
+        feedsPane.addEventListener("touchend", (e) => {
+          const current = drawerSwipe;
+          drawerSwipe = null;
+          if (!current || current.aborted) return;
+          if (!$("#qrWorkspaceView")?.classList.contains("qr-drawer-open")) return;
+          const t = e.changedTouches && e.changedTouches[0];
+          if (!t) return;
+          const dx = Number(t.clientX || 0) - current.startX;
+          const dy = Number(t.clientY || 0) - current.startY;
+          const dt = Date.now() - current.startAt;
+          if (dt <= 650 && dx <= -50 && Math.abs(dy) <= 44 && Math.abs(dx) >= Math.abs(dy) * 1.6) {
+            closeMobileDrawer();
+          }
+        }, { passive: true });
+
+        feedsPane.addEventListener("touchcancel", () => {
+          drawerSwipe = null;
+        }, { passive: true });
+      }
+    }
 
     function lruSet(map, key, val, limit) {
       if (map.has(key)) map.delete(key);
@@ -351,10 +555,6 @@ window.PR = window.PR || {};
       const ws = $("#qrWorkspaceView");
       if (!ws) return;
       if (window.innerWidth <= 1120) {
-        if (ws.classList.contains("qr-mobile-reading") && window.innerWidth <= 780) {
-          ws.classList.remove("qr-mobile-reading");
-          return;
-        }
         const open = ws.classList.toggle("qr-drawer-open");
         const bd = $("#qrDrawerBackdrop");
         if (bd) bd.hidden = !open;
@@ -847,7 +1047,7 @@ window.PR = window.PR || {};
       state.showingFullText = false;
       if (streamId.startsWith("tag-")) state.unreadOnly = false;
       $("#qrStreamTitle").textContent = state.activeStreamTitle;
-      $("#qrWorkspaceView")?.classList.remove("qr-mobile-reading");
+      exitMobileReading();
       if (navBtnByStream.size > 0) patchActiveStreamDOM();
       else renderFeedsTree();
       renderReader();
@@ -1076,7 +1276,7 @@ window.PR = window.PR || {};
       const prevId = state.selectedEntryId;
       state.selectedEntryId = entryId;
       state.showingFullText = false;
-      $("#qrWorkspaceView")?.classList.add("qr-mobile-reading");
+      enterMobileReading();
       if (entryDomById.has(entryId)) patchSelectedEntryDOM(prevId, entryId, Boolean(opts?.scrollIntoView));
       else renderEntryList();
       renderReader();
@@ -1644,7 +1844,17 @@ window.PR = window.PR || {};
       $("#qrLogoutBtn")?.addEventListener("click", () => void doLogout());
 
       $("#qrMobileBackBtn")?.addEventListener("click", () => {
-        $("#qrWorkspaceView")?.classList.remove("qr-mobile-reading");
+        exitMobileReading();
+      });
+      bindMobileSwipeGestures();
+      window.addEventListener?.("popstate", () => {
+        if (ignoreNextPopstate) {
+          ignoreNextPopstate = false;
+          return;
+        }
+        if ($("#qrWorkspaceView")?.classList.contains("qr-mobile-reading")) {
+          exitMobileReading({ fromPopstate: true });
+        }
       });
       $("#qrZenBtn")?.addEventListener("click", toggleZen);
       $("#qrPrevBtn")?.addEventListener("click", () => stepEntry(-1));
@@ -1802,6 +2012,7 @@ window.PR = window.PR || {};
       toggleFeedsPane,
       toggleListPane,
       toggleZen,
+      exitMobileReading,
       markStreamAllRead,
     };
   }
