@@ -11,26 +11,17 @@
 
 .qr-topbar {
   flex-shrink: 0;
-  gap: 8px;
+  gap: 6px;
 }
 
-.qr-beta-pill {
-  font-size: 11px;
-  font-weight: 600;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-  padding: 2px 7px;
-  border-radius: 999px;
-  background: var(--accent-soft);
-  color: var(--accent);
-}
-
-.qr-storage-hint {
-  font-size: 12px;
+.qr-pane-btn[aria-pressed="false"] {
   color: var(--ink-3);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  opacity: 0.7;
+}
+
+.qr-pane-btn[aria-pressed="true"] {
+  color: var(--accent);
+  background: var(--accent-soft);
 }
 
 .qr-account-chip {
@@ -287,17 +278,34 @@
   margin: 0;
 }
 
-/* ---------- 三栏主工作区 ---------- */
+/* ---------- 三栏主工作区（支持独立折叠订阅栏与文章列表） ---------- */
 .qr-workspace {
   flex: 1;
   min-height: 0;
   display: grid;
-  grid-template-columns: 248px 344px minmax(0, 1fr);
+  grid-template-columns: 244px 336px minmax(0, 1fr);
   position: relative;
 }
 
+.qr-workspace.qr-hide-feeds {
+  grid-template-columns: 336px minmax(0, 1fr);
+}
+
+.qr-workspace.qr-hide-feeds .qr-feeds {
+  display: none;
+}
+
+.qr-workspace.qr-hide-list {
+  grid-template-columns: 244px minmax(0, 1fr);
+}
+
+.qr-workspace.qr-hide-list .qr-list-pane {
+  display: none;
+}
+
+.qr-workspace.qr-hide-feeds.qr-hide-list,
 .qr-workspace.qr-zen {
-  grid-template-columns: 0 0 minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr);
 }
 
 .qr-workspace.qr-zen .qr-feeds,
@@ -862,15 +870,9 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  justify-content: space-between;
+  justify-content: flex-end;
   gap: 12px;
   font-family: var(--ui);
-}
-
-.qr-foot-hint {
-  margin: 0;
-  font-size: 12px;
-  color: var(--ink-3);
 }
 
 .qr-foot-actions {
@@ -902,11 +904,11 @@
 
 /* ---------- 响应式适配 ---------- */
 @media (max-width: 1120px) {
-  .qr-storage-hint {
-    display: none;
-  }
   .qr-workspace {
     grid-template-columns: 320px minmax(0, 1fr);
+  }
+  .qr-workspace.qr-hide-list {
+    grid-template-columns: minmax(0, 1fr);
   }
   .qr-feeds {
     position: fixed;
@@ -915,6 +917,7 @@
     bottom: 0;
     width: 268px;
     z-index: 30;
+    display: flex !important;
     transform: translateX(-105%);
     transition: transform 0.2s ease;
     box-shadow: var(--shadow-lg);

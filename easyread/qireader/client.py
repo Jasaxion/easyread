@@ -2,7 +2,9 @@
 from __future__ import annotations
 
 from collections import OrderedDict
+from concurrent.futures import ThreadPoolExecutor
 import http.cookiejar
+import io
 import json
 import os
 from pathlib import Path
@@ -12,6 +14,14 @@ import urllib.error
 import urllib.request
 from urllib.parse import quote, urlencode, urlsplit
 
+try:
+    import requests as _requests
+    from requests.adapters import HTTPAdapter as _HTTPAdapter
+except ImportError:  # pragma: no cover - optional fallback in minimal stdlib envs
+    _requests = None
+    _HTTPAdapter = None
+
+from ..app import config
 from ..app.i18n import tr
 from ..app.log import log
 from ..server.http import SafeProxyHandler, SafeRedirectHandler, _context
@@ -25,7 +35,7 @@ STREAM_ID_RE = re.compile(r"^(category|subscription|feed|tag)-[A-Za-z0-9_!.-]+$"
 _API_VER_RE = re.compile(r"""["']x-api-version["']\s*:\s*["'](\d+\.\d+\.\d+)["']""", re.I)
 _INDEX_ASSET_RE = re.compile(r"""["'](/assets/index-[^"']+\.js)["']""")
 _UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
-MAX_CONTENT_CACHE = 64
+MAX_CONTENT_CACHE = 300
 
 
 class QiReaderError(Exception):
@@ -150,9 +160,22 @@ class QiReaderClient:
         self.host = DEFAULT_HOST
         self.api_version = DEFAULT_API_VERSION
         self.user: dict | None = None
-        self.jar = http.cookiejar.CookieJar()
+        self.jar = _requests.cookies.RequestsCookieJar() if _requests is not None else http.cookiejar.CookieJar()
         self._content_cache: OrderedDict[tuple[str, str], str] = OrderedDict()
+        self._http = self._make_session(trust_env=True)
+        self._http_direct = self._make_session(trust_env=False)
         self._load_session()
+
+    def _make_session(self, *, trust_env: bool):
+        if _requests is None:
+            return None
+        sess = _requests.Session()
+        sess.trust_env = trust_env
+        sess.cookies = self.jar
+        adapter = _HTTPAdapter(pool_connections=8, pool_maxsize=16)
+        sess.mount("https://", adapter)
+        sess.mount("http://", adapter)
+        return sess
 
     def _opener(self):
         ctx = _context(os.environ.get("SSL_CERT_FILE"), os.environ.get("SSL_CERT_DIR"))
@@ -219,7 +242,54 @@ class QiReaderClient:
             except OSError:
                 pass
 
+    def _use_direct_cn(self, url: str) -> bool:
+        host = (urlsplit(url).hostname or "").lower()
+        if not (host.endswith(".qireader.com.cn") or host == "nettools1.oxyry.com"):
+            return False
+        try:
+            sp = config.load().get("system_proxy")
+            if isinstance(sp, dict) and sp.get("enabled") is True:
+                return False
+        except Exception:  # noqa: BLE001
+            pass
+        return True
+
     def _fetch_raw(self, url: str, *, method: str = "GET", headers: dict | None = None, data: bytes | None = None, timeout: int = 20) -> tuple[int, bytes, str]:
+        if _requests is not None and self._http is not None:
+            prefer_direct = self._use_direct_cn(url)
+            sessions = (self._http_direct, self._http) if prefer_direct else (self._http,)
+            last_err = None
+            for sess in sessions:
+                try:
+                    resp = sess.request(
+                        method=method,
+                        url=url,
+                        headers=headers or {},
+                        data=data,
+                        timeout=timeout,
+                        allow_redirects=True,
+                    )
+                    if resp.status_code >= 400:
+                        raise urllib.error.HTTPError(
+                            url,
+                            resp.status_code,
+                            resp.reason or "",
+                            resp.headers,
+                            io.BytesIO(resp.content),
+                        )
+                    return resp.status_code, resp.content, resp.headers.get("Content-Type", "")
+                except urllib.error.HTTPError:
+                    raise
+                except _requests.exceptions.Timeout as err:
+                    last_err = err
+                    continue
+                except _requests.exceptions.RequestException as err:
+                    last_err = err
+                    continue
+            if isinstance(last_err, _requests.exceptions.Timeout):
+                raise TimeoutError(str(last_err)) from None
+            raise urllib.error.URLError(str(last_err)) from None
+
         req = urllib.request.Request(url, data=data, method=method, headers=headers or {})
         opener = self._opener()
         with opener.open(req, timeout=timeout) as resp:
@@ -443,22 +513,33 @@ class QiReaderClient:
         with self._lock:
             if not self._has_cookies():
                 return {"connected": False, "host": self.host, "user": None}
-            try:
-                user = _normalize_user(self._request_json("GET", "/api/session/user"))
-            except QiReaderError as err:
-                if err.auth_required:
-                    self._clear_session()
-                    return {"connected": False, "host": self.host, "user": None}
-                raise
-            if not user:
+            need_user = self.user is None
+
+        try:
+            with ThreadPoolExecutor(max_workers=4) as pool:
+                f_user = pool.submit(self._request_json, "GET", "/api/session/user") if need_user else None
+                f_subs = pool.submit(self._request_json, "GET", "/api/subscriptions")
+                f_tags = pool.submit(self._request_json, "GET", "/api/tags")
+                f_counts = pool.submit(self._request_json, "GET", "/api/markers/unread/counts")
+                user_resp = f_user.result() if f_user is not None else None
+                subs_resp = f_subs.result()
+                tags_resp = f_tags.result()
+                counts_resp = f_counts.result()
+        except QiReaderError as err:
+            if err.auth_required:
                 self._clear_session()
                 return {"connected": False, "host": self.host, "user": None}
-            self.user = user
-            self._save_session()
+            raise
 
-            subs_resp = self._request_json("GET", "/api/subscriptions")
-            tags_resp = self._request_json("GET", "/api/tags")
-            counts_resp = self._request_json("GET", "/api/markers/unread/counts")
+        with self._lock:
+            if need_user:
+                user = _normalize_user(user_resp)
+                if not user:
+                    self._clear_session()
+                    return {"connected": False, "host": self.host, "user": None}
+                self.user = user
+                self._save_session()
+            cur_user = self.user
 
         unread_map = _parse_unread_counts(counts_resp)
         raw_categories = subs_resp.get("categories") if isinstance(subs_resp, dict) else []
@@ -550,7 +631,7 @@ class QiReaderClient:
         return {
             "connected": True,
             "host": self.host,
-            "user": self.user,
+            "user": cur_user,
             "allCategoryId": all_category_id,
             "allStreamId": f"category-{all_category_id}" if all_category_id else "",
             "readLaterTagId": readlater_tag_id,
@@ -561,6 +642,11 @@ class QiReaderClient:
             "subscriptions": list(sub_by_id.values()),
             "tags": user_tags,
         }
+
+    def unread_counts(self) -> dict:
+        counts_resp = self._request_json("GET", "/api/markers/unread/counts")
+        unread_map = _parse_unread_counts(counts_resp)
+        return {"unreadCounts": unread_map, "totalUnread": sum(unread_map.values())}
 
     def stream(
         self,
@@ -672,6 +758,56 @@ class QiReaderClient:
             while len(self._content_cache) > MAX_CONTENT_CACHE:
                 self._content_cache.popitem(last=False)
         return {"id": entry_id, "html": cleaned, "cached": False}
+
+    def entry_contents_batch(self, stream_id: str, items: list[dict]) -> dict[str, str]:
+        """Batch-fetch and sanitize up to 50 RSS entry bodies in a single QiReader API call."""
+        stream_id = (stream_id or "").strip()
+        if not STREAM_ID_RE.match(stream_id):
+            raise ValueError(tr("无效的订阅流标识"))
+        result: dict[str, str] = {}
+        missing_ids: list[str] = []
+        url_by_id: dict[str, str] = {}
+        with self._lock:
+            for item in (items or [])[:50]:
+                if not isinstance(item, dict):
+                    continue
+                eid = str(item.get("id") or "").strip()
+                if not eid or eid in result or eid in url_by_id:
+                    continue
+                url_by_id[eid] = str(item.get("url") or "")
+                cached = self._content_cache.get((stream_id, eid))
+                if cached is not None:
+                    self._content_cache.move_to_end((stream_id, eid))
+                    result[eid] = cached
+                else:
+                    missing_ids.append(eid)
+
+        if missing_ids:
+            qs = urlencode({"streamId": stream_id, "entryIds": missing_ids}, doseq=True)
+            resp = self._request_json("GET", f"/api/entry-contents?{qs}")
+            raw_by_id: dict[str, str] = {}
+            if isinstance(resp, list):
+                for entry in resp:
+                    if isinstance(entry, dict) and entry.get("id"):
+                        raw_by_id[str(entry["id"])] = str(entry.get("content") or entry.get("html") or "")
+            elif isinstance(resp, dict):
+                if isinstance(resp.get("contents"), list):
+                    for entry in resp["contents"]:
+                        if isinstance(entry, dict) and entry.get("id"):
+                            raw_by_id[str(entry["id"])] = str(entry.get("content") or entry.get("html") or "")
+                else:
+                    for eid in missing_ids:
+                        if isinstance(resp.get(eid), str):
+                            raw_by_id[eid] = resp[eid]
+            with self._lock:
+                for eid in missing_ids:
+                    cleaned = sanitize_rss_html(raw_by_id.get(eid, ""), base_url=url_by_id.get(eid, ""))
+                    self._content_cache[(stream_id, eid)] = cleaned
+                    self._content_cache.move_to_end((stream_id, eid))
+                    result[eid] = cleaned
+                while len(self._content_cache) > MAX_CONTENT_CACHE:
+                    self._content_cache.popitem(last=False)
+        return result
 
     def extract_full_text(self, url: str) -> dict:
         url = (url or "").strip()

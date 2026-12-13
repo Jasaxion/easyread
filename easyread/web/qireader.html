@@ -12,11 +12,10 @@
 </head>
 <body class="qr-page">
 <header class="topbar qr-topbar">
-  <button class="btn icon qr-nav-toggle" id="qrNavToggle" type="button" aria-label="订阅栏开关" title="订阅栏开关" hidden></button>
+  <button class="btn icon qr-pane-btn" id="qrNavToggle" type="button" aria-label="折叠或展开订阅栏" title="折叠或展开订阅栏（[）" aria-pressed="true" hidden></button>
+  <button class="btn icon qr-pane-btn" id="qrListToggleBtn" type="button" aria-label="折叠或展开文章列表" title="折叠或展开文章列表（]）" aria-pressed="true" hidden></button>
   <a class="brand" href="/" title="回文献库" aria-label="回文献库"><img class="mark" src="/web/favicon.svg" width="26" height="26" alt=""><span>Easy<b>Read</b></span></a>
   <span class="crumb">QiReader</span>
-  <span class="qr-beta-pill">Beta</span>
-  <span class="qr-storage-hint" id="qrStorageHint">按需流式阅读 · 不占本地空间</span>
   <span class="grow"></span>
   <span class="qr-account-chip" id="qrAccountChip" hidden></span>
   <button class="btn sm line" id="qrTypeBtn" type="button" aria-expanded="false" aria-controls="qrTypePopover" title="阅读排版">Aa</button>
@@ -193,7 +192,7 @@
     <div class="qr-reader-scroll" id="qrReaderScroll">
       <div class="qr-reader-empty" id="qrReaderEmpty">
         <h3>选择一篇文章开始阅读</h3>
-        <p>快捷键：J / K 切换文章 · M 标为未读 · L 稍后读 · F 抓取全文 · S 保存到文献库 · Z 专注阅读</p>
+        <p>快捷键：J / K 切换文章 · [ / ] 折叠侧栏与列表 · M 标为未读 · L 稍后读 · F 抓取全文 · S 保存到文献库 · Z 专注阅读</p>
       </div>
 
       <article class="qr-article" id="qrArticleView" hidden>
@@ -210,7 +209,6 @@
         <div class="qr-article-attachments" id="qrArticleAttachments" hidden></div>
         <div class="qr-article-body" id="qrArticleBody"></div>
         <footer class="qr-article-foot">
-          <p class="qr-foot-hint">此文章当前为临时流式阅读，未占用文献库空间。</p>
           <div class="qr-foot-actions">
             <button type="button" class="btn line" id="qrFootSaveBtn">保存到文献库</button>
             <button type="button" class="btn accent" id="qrFootTranslateBtn">保存并翻译</button>

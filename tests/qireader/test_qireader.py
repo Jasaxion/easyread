@@ -104,11 +104,21 @@ class QiReaderSanitizerTest(unittest.TestCase):
             "<p>Body paragraph with <script>bad()</script>text.</p>",
         )
         self.assertIn('data-qireader-article="1"', doc)
+        self.assertIn('class="qr-saved-meta" translate="no"', doc)
         self.assertIn("Deep Dive into RSS", doc)
         self.assertIn("Tech Weekly", doc)
         self.assertIn("--er-fs", doc)
         self.assertIn('data-easyread-theme="dark"', doc)
         self.assertNotIn("<script>", doc)
+
+    def test_build_library_html_promotes_br_runs_into_paragraphs(self):
+        doc = build_library_html(
+            {"title": "Telegram Feed Item", "url": "https://t.me/s/chan/1"},
+            "<div>First line of post<br><br>Second paragraph line<br>Third line</div>",
+        )
+        self.assertIn("<p>First line of post</p>", doc)
+        self.assertIn("<p>Second paragraph line</p>", doc)
+        self.assertIn("<p>Third line</p>", doc)
 
 
 class QiReaderClientTest(unittest.TestCase):
@@ -272,6 +282,39 @@ class QiReaderClientTest(unittest.TestCase):
             self.assertEqual(st["entries"][0]["feedId"], "f1")
             self.assertEqual(st["entries"][0]["thumbnail"], "https://cdn.example.com/a.png")
             self.assertFalse(st["end"])
+
+            # Unread counts helper returns subscription map and total.
+            cnt = client.unread_counts()
+            self.assertEqual(cnt["unreadCounts"], {"sub_1": 4, "sub_2": 2})
+            self.assertEqual(cnt["totalUnread"], 6)
+
+    def test_entry_contents_batch_fetches_once_and_caches_in_ram(self):
+        client = QiReaderClient(self.session_path)
+        _set_dummy_cookie(client)
+        calls = []
+
+        def fake_fetch(url, *, method="GET", headers=None, data=None, timeout=20):
+            calls.append(url)
+            self.assertIn("entryIds=e1", url)
+            self.assertIn("entryIds=e2", url)
+            return 200, json.dumps({"result": [
+                {"id": "e1", "content": "<p>Body one</p>"},
+                {"id": "e2", "content": "<p>Body two<script>x()</script></p>"},
+            ]}).encode(), "application/json"
+
+        with mock.patch.object(client, "_fetch_raw", side_effect=fake_fetch):
+            batch1 = client.entry_contents_batch("category-c1", [
+                {"id": "e1", "url": "https://example.com/1"},
+                {"id": "e2", "url": "https://example.com/2"},
+            ])
+            self.assertEqual(len(calls), 1)
+            self.assertIn("Body one", batch1["e1"])
+            self.assertIn("Body two", batch1["e2"])
+            self.assertNotIn("<script>", batch1["e2"])
+            # Second call hits RAM LRU cache with 0 network calls.
+            batch2 = client.entry_contents_batch("category-c1", [{"id": "e1"}, {"id": "e2"}])
+            self.assertEqual(len(calls), 1)
+            self.assertEqual(batch2, batch1)
 
     def test_extract_full_text_blocks_private_urls(self):
         client = QiReaderClient(self.session_path)

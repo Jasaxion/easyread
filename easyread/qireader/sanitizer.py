@@ -325,6 +325,63 @@ def format_published_date(raw) -> str:
     return m.group(1) if m else ""
 
 
+_BLOCK_TAGS = {
+    "p", "div", "section", "article", "header", "footer", "aside", "nav", "main",
+    "h1", "h2", "h3", "h4", "h5", "h6", "ul", "ol", "li", "dl", "dt", "dd",
+    "blockquote", "pre", "table", "thead", "tbody", "tfoot", "tr", "figure", "hr",
+}
+
+
+def _promote_br_paragraphs(body_html: str) -> str:
+    """Convert bare text/inline runs split by <br> into <p> blocks so snapshot.freeze segments cleanly."""
+    if not body_html or "<br" not in body_html.lower():
+        return body_html
+    soup = BeautifulSoup(f"<div id='__qr_root'>{body_html}</div>", "html.parser")
+    root = soup.find(id="__qr_root")
+    if root is None or root.find("p"):
+        return body_html
+
+    def wrap_container(container: Tag):
+        children = list(container.contents)
+        if not any(isinstance(c, Tag) and c.name == "br" for c in children):
+            return
+        new_nodes = []
+        buf = []
+
+        def flush():
+            while buf and isinstance(buf[0], str) and not buf[0].strip():
+                buf.pop(0)
+            while buf and isinstance(buf[-1], str) and not buf[-1].strip():
+                buf.pop()
+            if not buf:
+                return
+            p = soup.new_tag("p")
+            for item in buf:
+                p.append(item)
+            new_nodes.append(p)
+            buf.clear()
+
+        for child in children:
+            if isinstance(child, Tag) and child.name == "br":
+                flush()
+                continue
+            if isinstance(child, Tag) and child.name in _BLOCK_TAGS:
+                flush()
+                new_nodes.append(child)
+                continue
+            buf.append(child)
+        flush()
+        container.clear()
+        for node in new_nodes:
+            container.append(node)
+
+    wrap_container(root)
+    for div in list(root.find_all("div")):
+        if not div.find("p"):
+            wrap_container(div)
+    return "".join(str(c) for c in root.contents).strip()
+
+
 def build_library_html(entry: dict, content_html: str) -> str:
     """Wrap a QiReader RSS entry into an editorial HTML5 document ready for snapshot.freeze."""
     title = str(entry.get("title") or "").strip() or "Untitled RSS Article"
@@ -334,7 +391,7 @@ def build_library_html(entry: dict, content_html: str) -> str:
     published_iso = format_published_date(entry.get("publishedAt") or entry.get("timestamp"))
     summary = str(entry.get("summary") or "").strip()
 
-    body_html = sanitize_rss_html(content_html, base_url=url)
+    body_html = _promote_br_paragraphs(sanitize_rss_html(content_html, base_url=url))
     if not body_html:
         body_html = f"<p>{html_lib.escape(summary or title)}</p>"
 
@@ -349,7 +406,7 @@ def build_library_html(entry: dict, content_html: str) -> str:
         meta_parts.append(
             f'<a href="{html_lib.escape(url, quote=True)}" target="_blank" rel="noopener noreferrer">{html_lib.escape(urlsplit(url).hostname or url)}</a>'
         )
-    meta_html = f'<div class="qr-saved-meta">{"".join(meta_parts)}</div>' if meta_parts else ""
+    meta_html = f'<div class="qr-saved-meta" translate="no">{"".join(meta_parts)}</div>' if meta_parts else ""
 
     head_meta = [
         f"<title>{html_lib.escape(title)}</title>",

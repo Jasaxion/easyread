@@ -119,7 +119,7 @@ test("qireader/app.js handles login mode switch, feed rendering, entry auto-read
 
   const ids = [
     "qrAlert", "qrLoadingView", "qrAuthView", "qrWorkspaceView", "qrAccountChip", "qrNavToggle",
-    "qrHostSelect", "qrAuthError", "qrLoginForm", "qrLoginSubmit", "qrEmailInput", "qrPasswordInput",
+    "qrListToggleBtn", "qrHostSelect", "qrAuthError", "qrLoginForm", "qrLoginSubmit", "qrEmailInput", "qrPasswordInput",
     "qrCookieInput", "qrCookieLoginBtn", "qrUserName", "qrUserHost", "qrAllBtn", "qrAllCount",
     "qrReadLaterBtn", "qrFeedFilter", "qrFeedsTree", "qrStreamTitle", "qrStreamMeta", "qrOrderBtn",
     "qrRefreshStreamBtn", "qrRefreshFeedsBtn", "qrMarkAllReadBtn", "qrEntryFilter", "qrEntryList",
@@ -189,8 +189,9 @@ test("qireader/app.js handles login mode switch, feed rendering, entry auto-read
       if (url === "/api/qireader/status") {
         return { connected: true, host: "https://www.qireader.com.cn", token: "tok1" };
       }
-      if (url === "/api/qireader/bootstrap") {
-        return {
+      if (url.startsWith("/api/qireader/bootstrap")) {
+        // Simulate JSON.parse returning distinct object instances in folders vs subscriptions.
+        return JSON.parse(JSON.stringify({
           connected: true,
           token: "tok1",
           host: "https://www.qireader.com.cn",
@@ -210,7 +211,30 @@ test("qireader/app.js handles login mode switch, feed rendering, entry auto-read
           uncategorized: [],
           subscriptions: [{ id: "s1", feedId: "feed_dm", title: "DeepMind Blog", streamId: "subscription-s1", unreadCount: 1 }],
           tags: [],
-        };
+          initialStream: {
+            id: "category-c_all",
+            end: true,
+            entries: [{
+              id: "e1",
+              title: "Understanding Agents",
+              summary: "Summary text",
+              url: "https://deepmind.google/agents",
+              author: "Team",
+              publishedAt: 1797162336000,
+              crawledAt: 1797164491262,
+              timestamp: "1797164491262554121",
+              unread: true,
+              tagIds: [],
+              subscriptionId: "",
+              feedId: "feed_dm",
+              savedPaperId: "",
+              attachments: [],
+            }],
+          },
+        }));
+      }
+      if (url === "/api/qireader/entries") {
+        return { contents: { e1: "<p>Prefetched RSS body content</p>" } };
       }
       if (url.startsWith("/api/qireader/stream?")) {
         return {
@@ -259,33 +283,48 @@ test("qireader/app.js handles login mode switch, feed rendering, entry auto-read
   vm.runInNewContext(read("js/qireader/app.js"), sandbox);
 
   const ctrl = sandbox.window.PR.createQiReaderController();
-  // 1. Init loads bootstrap + default stream + renders folders.
+  // 1. Init loads bootstrap + embedded initialStream + kicks off batch content prefetch.
   await ctrl.init();
+  await new Promise((resolve) => setImmediate(resolve));
   assert.equal(ctrl.state.connected, true);
   assert.equal(byId.get("qrWorkspaceView").hidden, false);
   assert.equal(byId.get("qrFeedsTree").children.length, 1);
   assert.equal(ctrl.state.entries.length, 1);
+  assert.ok(apiCalls.some((c) => c.url === "/api/qireader/entries"));
 
-  // 2. Selecting an unread entry resolves feed via origin.feedId, fetches RSS HTML, and decrements sub unread count.
+  // 2. Selecting an unread entry resolves feed via origin.feedId, uses prefetched HTML immediately (0 extra /entry call),
+  //    AND decrements BOTH the subscription AND parent folder unreadCount (canonicalized references!).
   await ctrl.openEntry("e1");
   assert.equal(ctrl.state.entries[0].unread, false);
   assert.equal(byId.get("qrArticleFeed").textContent, "DeepMind Blog");
   assert.equal(ctrl.state.subsById.get("s1").unreadCount, 0);
-  assert.equal(byId.get("qrArticleBody").innerHTML, "<p>RSS body content</p>");
+  assert.equal(ctrl.state.bootstrap.folders[0].unreadCount, 0);
+  assert.equal(ctrl.state.bootstrap.folders[0].subscriptions[0].unreadCount, 0);
+  assert.equal(byId.get("qrArticleBody").innerHTML, "<p>Prefetched RSS body content</p>");
+  assert.ok(!apiCalls.some((c) => c.url.startsWith("/api/qireader/entry?")));
   assert.ok(apiCalls.some((c) => c.url === "/api/qireader/mark-read"));
+
+  // 2b. Independent collapsible panes (feeds sidebar & article list) toggle cleanly on desktop.
+  ctrl.toggleFeedsPane();
+  assert.equal(byId.get("qrWorkspaceView").classList.contains("qr-hide-feeds"), true);
+  ctrl.toggleListPane();
+  assert.equal(byId.get("qrWorkspaceView").classList.contains("qr-hide-list"), true);
+  ctrl.toggleFeedsPane();
+  assert.equal(byId.get("qrWorkspaceView").classList.contains("qr-hide-feeds"), false);
+  assert.equal(byId.get("qrWorkspaceView").classList.contains("qr-hide-list"), true);
 
   // 3. Mark-all-read preserves full 19-digit timestamp cursor without IEEE-754 precision loss.
   await ctrl.markStreamAllRead();
   const markAllCall = apiCalls.filter((c) => c.url === "/api/qireader/mark-read").pop();
   assert.equal(markAllCall.body.as_of, "1797164491262554121");
 
-  // 4. Full-text toggle fetches full text and toggles cleanly back to RSS HTML.
+  // 4. Full-text toggle fetches full text and toggles cleanly back to prefetched RSS HTML.
   await ctrl.toggleFullText();
   assert.equal(ctrl.state.showingFullText, true);
   assert.equal(byId.get("qrArticleBody").innerHTML, "<p>Extracted full text body</p>");
   await ctrl.toggleFullText();
   assert.equal(ctrl.state.showingFullText, false);
-  assert.equal(byId.get("qrArticleBody").innerHTML, "<p>RSS body content</p>");
+  assert.equal(byId.get("qrArticleBody").innerHTML, "<p>Prefetched RSS body content</p>");
 
   // 5. Explicit "保存到文献库" updates savedPaperId and reveals /read/<id> link.
   await ctrl.saveCurrentEntry(false);

@@ -142,7 +142,29 @@ def get(handler, path: str, query: dict) -> bool:
             handler._json(200, {**client.status(verify=verify), "token": handler.app.token})
             return True
         if path == "/api/qireader/bootstrap":
-            handler._json(200, {**client.bootstrap(), "token": handler.app.token})
+            boot = client.bootstrap()
+            if boot.get("connected") and (query.get("includeStream") or ["0"])[0] in ("1", "true", "True"):
+                default_stream = (
+                    boot.get("allStreamId")
+                    or (boot["subscriptions"][0]["streamId"] if boot.get("subscriptions") else "")
+                    or boot.get("readLaterStreamId")
+                    or ""
+                )
+                if default_stream:
+                    unread_only = (query.get("unreadOnly") or ["1"])[0] in ("1", "true", "True")
+                    order = int((query.get("order") or ["0"])[0] or 0)
+                    count = int((query.get("count") or ["30"])[0] or 30)
+                    try:
+                        initial = client.stream(default_stream, unread_only=unread_only, order=order, count=count)
+                        for entry in initial.get("entries") or []:
+                            entry["savedPaperId"] = saved_paper_id(handler.app.lib, entry.get("url", ""), entry.get("id", ""))
+                        boot["initialStream"] = initial
+                    except (QiReaderError, ValueError):
+                        pass
+            handler._json(200, {**boot, "token": handler.app.token})
+            return True
+        if path == "/api/qireader/counts":
+            handler._json(200, client.unread_counts())
             return True
         if path == "/api/qireader/stream":
             stream_id = (query.get("streamId") or [""])[0]
@@ -202,6 +224,11 @@ def post(handler, path: str) -> bool:
             return True
         if path == "/api/qireader/logout":
             handler._json(200, client.logout())
+            return True
+        if path == "/api/qireader/entries":
+            stream_id = str(data.get("stream_id") or data.get("streamId") or "")
+            entries = data.get("entries") if isinstance(data.get("entries"), list) else []
+            handler._json(200, {"contents": client.entry_contents_batch(stream_id, entries)})
             return True
         if path == "/api/qireader/fulltext":
             handler._json(200, client.extract_full_text(str(data.get("url") or "")))

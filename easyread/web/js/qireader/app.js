@@ -10,6 +10,8 @@ window.PR = window.PR || {};
     width: 740,
     font: "sans",
     autoRead: true,
+    hideFeeds: false,
+    hideList: false,
     collapsedFolders: {},
   };
 
@@ -30,6 +32,8 @@ window.PR = window.PR || {};
       entries: [],
       end: true,
       loadingStream: false,
+      streamReqSeq: 0,
+      streamCache: new Map(),
       selectedEntryId: "",
       rssHtmlById: new Map(),
       fullTextById: new Map(),
@@ -88,6 +92,7 @@ window.PR = window.PR || {};
       $("#qrAuthView").hidden = false;
       $("#qrAccountChip").hidden = true;
       $("#qrNavToggle").hidden = true;
+      if ($("#qrListToggleBtn")) $("#qrListToggleBtn").hidden = true;
       const hostSel = $("#qrHostSelect");
       if (hostSel && state.host) hostSel.value = state.host;
       const err = $("#qrAuthError");
@@ -95,6 +100,60 @@ window.PR = window.PR || {};
         err.textContent = message || "";
         err.hidden = !message;
       }
+    }
+
+    function applyPaneLayout() {
+      const ws = $("#qrWorkspaceView");
+      if (!ws) return;
+      const hideFeeds = Boolean(state.zen || state.prefs.hideFeeds);
+      const hideList = Boolean(state.zen || state.prefs.hideList);
+      ws.classList.toggle("qr-hide-feeds", hideFeeds);
+      ws.classList.toggle("qr-hide-list", hideList);
+      ws.classList.toggle("qr-zen", state.zen);
+
+      const navToggle = $("#qrNavToggle");
+      if (navToggle) navToggle.setAttribute("aria-pressed", hideFeeds ? "false" : "true");
+      const listToggle = $("#qrListToggleBtn");
+      if (listToggle) listToggle.setAttribute("aria-pressed", hideList ? "false" : "true");
+      const zenBtn = $("#qrZenBtn");
+      if (zenBtn) {
+        zenBtn.setAttribute("aria-pressed", state.zen ? "true" : "false");
+        zenBtn.textContent = state.zen ? PR.t("退出专注") : PR.t("专注阅读");
+      }
+    }
+
+    function toggleFeedsPane() {
+      const ws = $("#qrWorkspaceView");
+      if (!ws) return;
+      if (window.innerWidth <= 1120) {
+        if (ws.classList.contains("qr-mobile-reading") && window.innerWidth <= 780) {
+          ws.classList.remove("qr-mobile-reading");
+          return;
+        }
+        const open = ws.classList.toggle("qr-drawer-open");
+        const bd = $("#qrDrawerBackdrop");
+        if (bd) bd.hidden = !open;
+        return;
+      }
+      if (state.zen) {
+        state.zen = false;
+        state.prefs.hideFeeds = false;
+      } else {
+        state.prefs.hideFeeds = !state.prefs.hideFeeds;
+      }
+      saveLocalPrefs();
+      applyPaneLayout();
+    }
+
+    function toggleListPane() {
+      if (state.zen) {
+        state.zen = false;
+        state.prefs.hideList = false;
+      } else {
+        state.prefs.hideList = !state.prefs.hideList;
+      }
+      saveLocalPrefs();
+      applyPaneLayout();
     }
 
     function showWorkspaceView() {
@@ -107,6 +166,11 @@ window.PR = window.PR || {};
         navToggle.hidden = false;
         navToggle.innerHTML = PR.icon("menu");
       }
+      const listToggle = $("#qrListToggleBtn");
+      if (listToggle) {
+        listToggle.hidden = false;
+        listToggle.innerHTML = PR.icon("panel");
+      }
       const userLabel = state.user?.name || state.user?.email || "QiReader";
       const chip = $("#qrAccountChip");
       if (chip) {
@@ -117,6 +181,7 @@ window.PR = window.PR || {};
       const uHost = $("#qrUserHost");
       if (uName) uName.textContent = userLabel;
       if (uHost) uHost.textContent = state.host.replace(/^https?:\/\//, "");
+      applyPaneLayout();
     }
 
     function formatEntryTime(raw) {
@@ -354,15 +419,49 @@ window.PR = window.PR || {};
       if (bd) bd.hidden = true;
     }
 
-    async function selectStream(streamId, title, type, rawId) {
+    function streamCacheKey(streamId, unreadOnly, order) {
+      return streamId + "|" + (unreadOnly && !streamId.startsWith("tag-") ? "1" : "0") + "|" + String(order || 0);
+    }
+
+    function prefetchContents(streamId, entries) {
+      if (!streamId || !Array.isArray(entries) || !entries.length) return;
+      const missing = entries.filter((e) => e && e.id && !state.rssHtmlById.has(e.id)).slice(0, 30);
+      if (!missing.length) return;
+      void PR.api("/api/qireader/entries", {
+        method: "POST",
+        body: {
+          stream_id: streamId,
+          entries: missing.map((e) => ({ id: e.id, url: e.url || "" })),
+        },
+      }).then((res) => {
+        const contents = res && res.contents && typeof res.contents === "object" ? res.contents : null;
+        if (!contents) return;
+        let activeUpdated = false;
+        for (const [eid, html] of Object.entries(contents)) {
+          if (typeof html === "string") {
+            state.rssHtmlById.set(eid, html);
+            if (state.selectedEntryId === eid) activeUpdated = true;
+          }
+        }
+        if (activeUpdated && !state.showingFullText) renderReader();
+      }).catch(() => { /* individual openEntry still fetches on demand if batch fails */ });
+    }
+
+    function applyUnreadCounts(countsMap) {
+      if (!countsMap || typeof countsMap !== "object") return;
+      for (const sub of state.subsById.values()) {
+        sub.unreadCount = Math.max(0, Number(countsMap[sub.id] || 0));
+      }
+      renderFeedsTree();
+    }
+
+    async function selectStream(streamId, title, type, rawId, preloaded) {
       if (!streamId) return;
       closeMobileDrawer();
       state.activeStreamId = streamId;
       state.activeStreamTitle = title || PR.t("全部文章");
       state.activeStreamType = type || "all";
       state.activeStreamRawId = rawId || "";
-      state.entries = [];
-      state.end = true;
       state.selectedEntryId = "";
       state.showingFullText = false;
       if (streamId.startsWith("tag-")) state.unreadOnly = false;
@@ -371,29 +470,64 @@ window.PR = window.PR || {};
       renderFeedsTree();
       renderReader();
       updateStreamControls();
-      await loadStream(false);
+
+      if (preloaded && preloaded.id === streamId && Array.isArray(preloaded.entries)) {
+        state.entries = preloaded.entries.slice();
+        state.end = Boolean(preloaded.end);
+        state.streamCache.set(streamCacheKey(streamId, state.unreadOnly, state.order), {
+          entries: state.entries.slice(),
+          end: state.end,
+        });
+        updateStreamControls();
+        renderEntryList();
+        prefetchContents(streamId, state.entries);
+        return;
+      }
+
+      const cached = state.streamCache.get(streamCacheKey(streamId, state.unreadOnly, state.order));
+      if (cached) {
+        state.entries = cached.entries.slice();
+        state.end = cached.end;
+        updateStreamControls();
+        renderEntryList();
+        prefetchContents(streamId, state.entries);
+        await loadStream(false, { silent: true });
+      } else {
+        state.entries = [];
+        state.end = true;
+        await loadStream(false);
+      }
     }
 
-    async function loadStream(append) {
-      if (!state.activeStreamId || state.loadingStream) return;
+    async function loadStream(append, opts) {
+      const options = opts || {};
+      if (!state.activeStreamId) return;
+      if (append && state.loadingStream) return;
+      const reqId = ++state.streamReqSeq;
+      const targetStreamId = state.activeStreamId;
+      const targetUnread = state.unreadOnly && !targetStreamId.startsWith("tag-");
+      const targetOrder = state.order;
       state.loadingStream = true;
       showAlert("");
-      if (!append) renderEntryList();
+      if (!append && !options.silent) renderEntryList();
       const loadMoreBtn = $("#qrLoadMoreBtn");
       if (loadMoreBtn) loadMoreBtn.disabled = true;
 
       try {
         const params = new URLSearchParams({
-          streamId: state.activeStreamId,
-          unreadOnly: state.unreadOnly && !state.activeStreamId.startsWith("tag-") ? "1" : "0",
-          order: String(state.order),
+          streamId: targetStreamId,
+          unreadOnly: targetUnread ? "1" : "0",
+          order: String(targetOrder),
           count: "30",
         });
         if (append && state.entries.length) {
           const last = state.entries[state.entries.length - 1];
-          if (last.timestamp) params.set(state.order === 0 ? "olderThan" : "newerThan", last.timestamp);
+          if (last.timestamp) params.set(targetOrder === 0 ? "olderThan" : "newerThan", last.timestamp);
         }
-        const data = await PR.api("/api/qireader/stream?" + params.toString());
+        const streamPromise = PR.api("/api/qireader/stream?" + params.toString());
+        const countsPromise = options.refreshCounts ? PR.api("/api/qireader/counts").catch(() => null) : Promise.resolve(null);
+        const [data, countsData] = await Promise.all([streamPromise, countsPromise]);
+        if (reqId !== state.streamReqSeq || targetStreamId !== state.activeStreamId) return;
         const incoming = Array.isArray(data.entries) ? data.entries : [];
         if (append) {
           const seen = new Set(state.entries.map((e) => e.id));
@@ -404,14 +538,23 @@ window.PR = window.PR || {};
           state.entries = incoming;
         }
         state.end = Boolean(data.end);
+        state.streamCache.set(streamCacheKey(targetStreamId, targetUnread, targetOrder), {
+          entries: state.entries.slice(),
+          end: state.end,
+        });
+        if (countsData && countsData.unreadCounts) applyUnreadCounts(countsData.unreadCounts);
+        prefetchContents(targetStreamId, incoming);
       } catch (err) {
+        if (reqId !== state.streamReqSeq) return;
         if (handleAuthError(err)) return;
         showAlert(err.message);
       } finally {
-        state.loadingStream = false;
-        if (loadMoreBtn) loadMoreBtn.disabled = false;
-        updateStreamControls();
-        renderEntryList();
+        if (reqId === state.streamReqSeq) {
+          state.loadingStream = false;
+          if (loadMoreBtn) loadMoreBtn.disabled = false;
+          updateStreamControls();
+          renderEntryList();
+        }
       }
     }
 
@@ -760,12 +903,7 @@ window.PR = window.PR || {};
 
     function toggleZen() {
       state.zen = !state.zen;
-      $("#qrWorkspaceView")?.classList.toggle("qr-zen", state.zen);
-      const btn = $("#qrZenBtn");
-      if (btn) {
-        btn.setAttribute("aria-pressed", state.zen ? "true" : "false");
-        btn.textContent = state.zen ? PR.t("退出专注") : PR.t("专注阅读");
-      }
+      applyPaneLayout();
     }
 
     function handleAuthError(err) {
@@ -777,9 +915,12 @@ window.PR = window.PR || {};
       return false;
     }
 
-    async function loadBootstrap() {
+    async function loadBootstrap(includeStream) {
       showAlert("");
-      const data = await PR.api("/api/qireader/bootstrap");
+      const qs = includeStream
+        ? "?includeStream=1&unreadOnly=" + (state.unreadOnly ? "1" : "0") + "&order=" + String(state.order)
+        : "";
+      const data = await PR.api("/api/qireader/bootstrap" + qs);
       if (data.token) PR.token = data.token;
       if (data.host) state.host = data.host;
       if (!data.connected) {
@@ -790,10 +931,16 @@ window.PR = window.PR || {};
       state.bootstrap = data;
       state.subsById.clear();
       state.subsByFeedId.clear();
+      // Canonicalize subscription object references across folders, uncategorized and lookup maps
+      // so unread badge decrements reflect immediately everywhere in the sidebar.
       for (const sub of data.subscriptions || []) {
         state.subsById.set(sub.id, sub);
         if (sub.feedId) state.subsByFeedId.set(sub.feedId, sub);
       }
+      for (const folder of data.folders || []) {
+        folder.subscriptions = (folder.subscriptions || []).map((s) => state.subsById.get(s.id) || s);
+      }
+      data.uncategorized = (data.uncategorized || []).map((s) => state.subsById.get(s.id) || s);
       showWorkspaceView();
       renderFeedsTree();
 
@@ -802,7 +949,7 @@ window.PR = window.PR || {};
       const defaultType = data.allStreamId ? "all" : (data.subscriptions?.[0] ? "subscription" : "readlater");
       const defaultRawId = data.allStreamId ? data.allCategoryId : (data.subscriptions?.[0]?.id || data.readLaterTagId || "");
       if (defaultStream) {
-        await selectStream(defaultStream, defaultTitle, defaultType, defaultRawId);
+        await selectStream(defaultStream, defaultTitle, defaultType, defaultRawId, data.initialStream || null);
       } else {
         renderEntryList();
         renderReader();
@@ -823,7 +970,7 @@ window.PR = window.PR || {};
         state.host = res.host || body.host || state.host;
         if ($("#qrPasswordInput")) $("#qrPasswordInput").value = "";
         if ($("#qrCookieInput")) $("#qrCookieInput").value = "";
-        await loadBootstrap();
+        await loadBootstrap(true);
         PR.toast(PR.t("已连接 QiReader"));
       } catch (err) {
         if (errBox) {
@@ -869,6 +1016,7 @@ window.PR = window.PR || {};
       } catch (_) { /* ignore */ }
       state.bootstrap = null;
       state.entries = [];
+      state.streamCache.clear();
       state.selectedEntryId = "";
       state.rssHtmlById.clear();
       state.fullTextById.clear();
@@ -909,8 +1057,8 @@ window.PR = window.PR || {};
         updateStreamControls();
         void loadStream(false);
       });
-      $("#qrRefreshStreamBtn")?.addEventListener("click", () => void loadStream(false));
-      $("#qrRefreshFeedsBtn")?.addEventListener("click", () => void loadBootstrap());
+      $("#qrRefreshStreamBtn")?.addEventListener("click", () => void loadStream(false, { refreshCounts: true }));
+      $("#qrRefreshFeedsBtn")?.addEventListener("click", () => void loadBootstrap(true));
       $("#qrMarkAllReadBtn")?.addEventListener("click", () => void markStreamAllRead());
       $("#qrLoadMoreBtn")?.addEventListener("click", () => void loadStream(true));
       $("#qrLogoutBtn")?.addEventListener("click", () => void doLogout());
@@ -932,19 +1080,9 @@ window.PR = window.PR || {};
       $("#qrSaveTranslateBtn")?.addEventListener("click", () => void saveCurrentEntry(true));
       $("#qrFootTranslateBtn")?.addEventListener("click", () => void saveCurrentEntry(true));
 
-      const navToggle = $("#qrNavToggle");
-      const backdrop = $("#qrDrawerBackdrop");
-      navToggle?.addEventListener("click", () => {
-        const ws = $("#qrWorkspaceView");
-        if (!ws) return;
-        if (ws.classList.contains("qr-mobile-reading") && window.innerWidth <= 780) {
-          ws.classList.remove("qr-mobile-reading");
-          return;
-        }
-        const open = ws.classList.toggle("qr-drawer-open");
-        if (backdrop) backdrop.hidden = !open;
-      });
-      backdrop?.addEventListener("click", closeMobileDrawer);
+      $("#qrNavToggle")?.addEventListener("click", toggleFeedsPane);
+      $("#qrListToggleBtn")?.addEventListener("click", toggleListPane);
+      $("#qrDrawerBackdrop")?.addEventListener("click", closeMobileDrawer);
 
       // 排版浮层
       const typeBtn = $("#qrTypeBtn");
@@ -1028,12 +1166,18 @@ window.PR = window.PR || {};
         } else if (k === "v") {
           const url = currentEntry()?.url;
           if (url) { e.preventDefault(); window.open(url, "_blank", "noopener,noreferrer"); }
+        } else if (k === "[") {
+          e.preventDefault();
+          toggleFeedsPane();
+        } else if (k === "]") {
+          e.preventDefault();
+          toggleListPane();
         } else if (k === "z") {
           e.preventDefault();
           toggleZen();
         } else if (k === "r") {
           e.preventDefault();
-          void loadStream(false);
+          void loadStream(false, { refreshCounts: true });
         }
       });
     }
@@ -1042,14 +1186,7 @@ window.PR = window.PR || {};
       applyTypography();
       bindEvents();
       try {
-        const st = await PR.api("/api/qireader/status");
-        if (st.token) PR.token = st.token;
-        if (st.host) state.host = st.host;
-        if (st.connected) {
-          await loadBootstrap();
-        } else {
-          showAuthView("");
-        }
+        await loadBootstrap(true);
       } catch (err) {
         showAuthView(err.message);
       }
@@ -1067,6 +1204,8 @@ window.PR = window.PR || {};
       saveCurrentEntry,
       toggleEntryRead,
       toggleReadLater,
+      toggleFeedsPane,
+      toggleListPane,
       toggleZen,
       markStreamAllRead,
     };
