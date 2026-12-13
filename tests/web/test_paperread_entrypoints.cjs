@@ -10,6 +10,13 @@ test('browser library exposes research/workspaces and tabs-mode integration alon
   assert.ok(html.indexOf('common/markup.js') < html.indexOf('library/app.js'));
   assert.ok(html.indexOf('common/util.js') < html.indexOf('common/research-task-monitor.js'));
   assert.match(read('css/library.css'), /\.library-workspaces[^}]*display: flex/);
+  const libCss = read('css/library.css');
+  assert.match(libCss, /body:has\(>\s*\.lib\)\s*>\s*\.topbar\s*\{[^}]*position:\s*relative;/s);
+  assert.match(libCss, /body:has\(>\s*\.lib\)\s*>\s*\.lib\s*\{[^}]*padding-top:\s*0;/s);
+  assert.match(libCss, /\.detail-inner\s*\{[^}]*width:\s*min\(400px,\s*100%\)/s);
+  assert.match(libCss, /\.lib\.has-detail\s+\.detail\s*\{[^}]*position:\s*absolute;[^}]*top:\s*0;[^}]*bottom:\s*0;/s);
+  assert.match(read('css/categories.css'), /\.side\.side-open\s*\{[^}]*position:\s*absolute;[^}]*inset:\s*0\s+auto\s+0\s+0;/s);
+  assert.match(read('js/library/app.js'), /ResizeObserver/);
 });
 test('research and shell entrypoints load real resources in dependency order and keep EasyRead branding', () => {
   for (const file of ['library.html', 'research.html', 'tabs.html']) {

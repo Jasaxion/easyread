@@ -355,6 +355,68 @@
     else if (e.key === "s" && L.selected) { const it = L.byId(L.selected); L.patch(it.id, { starred: !it.starred }); }
   });
 
+  /* 实时同步多行顶栏高度到 --bar-h，供顶层浮层（如字号弹窗）精确贴齐顶栏下沿 */
+  const topbarEl = PR.$(".topbar");
+  if (topbarEl) {
+    const syncBarHeight = () => {
+      const h = typeof topbarEl.getBoundingClientRect === "function" ? Math.round(topbarEl.getBoundingClientRect().height) : 0;
+      if (h > 0 && document.documentElement?.style?.setProperty) {
+        document.documentElement.style.setProperty("--bar-h", h + "px");
+      }
+    };
+    syncBarHeight();
+    if (typeof ResizeObserver !== "undefined") {
+      new ResizeObserver(syncBarHeight).observe(topbarEl);
+    }
+    window.addEventListener?.("resize", syncBarHeight, { passive: true });
+  }
+
+  /* 移动端在右侧文章详情抽屉上右滑可快速收起详情 */
+  const detailEl = PR.$("#detail");
+  if (detailEl) {
+    let detailSwipe = null;
+    const hasSelection = () => {
+      try { return String(window.getSelection?.()?.toString() || "").trim().length > 0; }
+      catch (_) { return false; }
+    };
+    detailEl.addEventListener("touchstart", (e) => {
+      if (!L.selected || window.innerWidth > 760 || !e.touches || e.touches.length !== 1) {
+        detailSwipe = null;
+        return;
+      }
+      if (e.target?.closest?.("input, textarea, select, [contenteditable]") || hasSelection()) {
+        detailSwipe = null;
+        return;
+      }
+      const t = e.touches[0];
+      detailSwipe = { startX: t.clientX, startY: t.clientY, startAt: Date.now(), moved: false, locked: false, aborted: false };
+    }, { passive: true });
+    detailEl.addEventListener("touchmove", (e) => {
+      if (!detailSwipe || detailSwipe.aborted) return;
+      if (!e.touches || e.touches.length !== 1 || hasSelection()) { detailSwipe.aborted = true; return; }
+      const t = e.touches[0];
+      const dx = t.clientX - detailSwipe.startX, dy = t.clientY - detailSwipe.startY;
+      if (!detailSwipe.moved && Date.now() - detailSwipe.startAt > 380) { detailSwipe.aborted = true; return; }
+      if (Math.abs(dx) > 8 || Math.abs(dy) > 8) detailSwipe.moved = true;
+      if (!detailSwipe.locked && (Math.abs(dx) > 12 || Math.abs(dy) > 12)) {
+        if (dx <= 0 || Math.abs(dy) >= Math.abs(dx)) { detailSwipe.aborted = true; return; }
+        detailSwipe.locked = true;
+      }
+    }, { passive: true });
+    detailEl.addEventListener("touchend", (e) => {
+      const cur = detailSwipe;
+      detailSwipe = null;
+      if (!cur || cur.aborted || !L.selected || window.innerWidth > 760) return;
+      const t = e.changedTouches && e.changedTouches[0];
+      if (!t || hasSelection()) return;
+      const dx = t.clientX - cur.startX, dy = t.clientY - cur.startY, dt = Date.now() - cur.startAt;
+      if (dt <= 650 && dx >= 64 && Math.abs(dy) <= 48 && dx >= Math.abs(dy) * 1.6) {
+        L.select(null);
+      }
+    }, { passive: true });
+    detailEl.addEventListener("touchcancel", () => { detailSwipe = null; }, { passive: true });
+  }
+
   PR.onSettingsSaved = () => L.load();
   // 从阅读页按“返回”回来时浏览器可能直接用缓存的旧页面：重新取一次，在读状态、进度马上更新
   window.addEventListener("pageshow", (e) => { if (e.persisted) { restorePending = true; restoreView = null; L.load(); } });
