@@ -202,7 +202,8 @@ class Library:
         ref = (ref or "").strip().strip("<>")
         if kind not in ("auto", "web", "pdf"):
             raise ValueError("Unknown import type")
-        canonical = urldefrag(ref)[0]
+        raw_url = urldefrag(ref)[0]
+        canonical = snapshot.canonical_url(raw_url)
         digest = sha256_bytes(("web:" + canonical).encode())
         if kind != "pdf":
             existing = self.ws(digest[:12])
@@ -223,7 +224,7 @@ class Library:
         if ws:
             return ws, False
         checkpoint("fetch", tr("正在抓取网页正文"))
-        html, meta, blocks = snapshot.fetch(canonical, progress=progress, cancel=cancel) if progress or cancel is not None else snapshot.fetch(canonical)
+        html, meta, blocks = snapshot.fetch(raw_url, progress=progress, cancel=cancel) if progress or cancel is not None else snapshot.fetch(raw_url)
         checkpoint("save", tr("正在保存文献"))
         return self._create_web_snapshot(digest, html, meta, blocks)
 
