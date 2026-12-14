@@ -94,7 +94,7 @@ Pi GUI 使用 **Pi 1.6+ 的长驻 RPC**，以 `agent_settled` 确认原生执行
 
 新项目执行官方 `bd init` 时，Beads 会自动建立一个本地 Git 初始化提交（`bd init: initialize beads issue tracking`），记录初始化文件；这是上游工具的引导行为，不会推送。此后的 Git 提交、远程地址、拉取和推送均由用户显式操作，不提供强制推送。请为服务账号设置 Git 身份与远程凭据，不要把令牌放在远程 URL 或项目导出中。导入的 hooks/config 不会因为来自 ZIP 就获得信任。
 
-Beads（`bd`）在项目内保存任务依赖和 Agent 工作记录。当前固定的官方 **1.3.4** 发行二进制默认支持**嵌入式 Dolt**，无需共享 SQL 服务或暴露数据库端口。完整 Docker 同时安装 Dolt **2.7.5**，供原生命令/维护使用。某些上游 Go 构建仅支持服务器模式，建议使用官方支持嵌入模式的发行包。JSONL 导出不是完整的 Beads 数据库，Git push 也不能保证所有原生 Beads 状态已备份。
+Beads（`bd`）在项目内保存任务依赖和 Agent 工作记录。当前固定的官方 **1.4.0** 发行二进制默认支持**嵌入式 Dolt**，无需共享 SQL 服务或暴露数据库端口。完整 Docker 同时安装 Dolt **2.7.5**，供原生命令/维护使用。某些上游 Go 构建仅支持服务器模式，建议使用官方支持嵌入模式的发行包。JSONL 导出不是完整的 Beads 数据库，Git push 也不能保证所有原生 Beads 状态已备份。
 
 通过项目操作导出/导入整个项目，包括项目文件、Git/Beads、元数据、完整对话/事件和项目拥有的原生持久状态。v2 会话归档包括子会话、任务、文件历史、记忆及受支持的 Codex SQLite 数据库；迁移到新项目时保留原生会话 UUID、更新工作目录和数据库索引。不导出宿主认证/配置、环境快照、运行锁、诊断日志、可重建全局缓存或外部服务状态。遇到未知原生布局/schema 会明确停止导出，需升级对应适配器，不静默漏掉任务状态。普通删除不是对 Git/原生数据库历史的安全擦除。导入项目使用独立身份，导入时不执行内容。灾难恢复请同时备份完整文献库/数据与**单独安全保存的 CLI HOME**，不要公开 CLI HOME 备份。删除项目或做文件系统备份前，请停止正在运行的 Agent 和编译。
 
@@ -108,7 +108,7 @@ Beads（`bd`）在项目内保存任务依赖和 Agent 工作记录。当前固�
 - **刷新与草稿**：仅面板打开且页面可见时约每 10 秒读取任务，也可手动刷新。刷新不会替换任务表单；发现任务已被外部修改会提示重新载入。关闭或切换前会确认未保存输入。完成列表更新后可再次打开任务查看最新评论。
 - **边界**：不提供永久删除、跨项目汇总、Git/Dolt 推送或自动初始化。CLI 缺失、未初始化或不受支持的数据库配置显示错误，不把失败伪装成空看板。窄屏在列表与任务详情间切换，支持键盘操作和深浅主题。
 
-**兼容与协作限制：** 面板支持官方 bd 1.3.1–1.3.4 的项目内嵌入式数据库；服务端推荐固定的 1.3.4。自定义 YAML、重定向、共享服务器和自定义 Git 执行配置会被明确拒绝，不自动改写。CLI 升级后请先备份、通过原生 bd 处理项目升级，再使用 GUI 写入。关闭任务仍受原生阻塞和负责人规则限制；GUI 不会强制夺取 Agent 的任务。保存前的版本检查可发现已发生的修改，但不是与原生 Agent 的原子锁，请避免同时编辑同一任务。完整支持范围见[内部 API](research-workspace-api.md#beads-任务面板)。
+**兼容与协作限制：** 面板支持官方 bd 1.3.1–1.3.4 及 1.4.0 的项目内嵌入式数据库；服务端推荐固定的 1.4.0。自定义 YAML、重定向、共享服务器和自定义 Git 执行配置会被明确拒绝，不自动改写。CLI 升级后请先备份、通过原生 bd 处理项目升级，再使用 GUI 写入。关闭任务仍受原生阻塞和负责人规则限制；GUI 不会强制夺取 Agent 的任务。在 bd 1.4.0 下，常规字段更新与关闭/重开还会附加原生 `--if-revision` 原子校验，但纯标签更新仍依赖保存前的版本检查，请避免同时编辑同一任务。完整支持范围见[内部 API](research-workspace-api.md#beads-任务面板)。
 
 交互参考 [Bead Me Up, Scotty](https://github.com/brendan-appstart/bead-me-up-scotty) 的状态看板与详情、[Beadbox](https://github.com/beadbox/beadbox) 的项目内任务与依赖浏览；本面板使用 EasyRead 原有原生 JS、主题和 HTTP 服务独立实现，未复制或捆绑参考项目的代码、资源或服务。
 
@@ -158,17 +158,17 @@ sudo apt-get install -y git texlive-latex-base texlive-latex-recommended \
   texlive-lang-chinese texlive-bibtex-extra latexmk biber
 ```
 
-**macOS：** `brew install git beads dolt`，再运行 `brew install --cask mactex-no-gui`；确保 EasyRead 能看到 `/Library/TeX/texbin`。**Windows：** `winget install Git.Git` 与 `winget install MiKTeX.MiKTeX`；在 MiKTeX Console 中提前安装/更新所需包。bd/Dolt 使用帮助脚本或[上游安装方式](https://github.com/gastownhall/beads/blob/v1.3.4/docs/getting-started/installation.md)。Agent 使用 [Codex](https://developers.openai.com/codex/cli/) 或 [Claude Code](https://code.claude.com/docs/en/setup) 的安装/登录说明，安装后重启桌面应用/服务。
+**macOS：** `brew install git beads dolt`，再运行 `brew install --cask mactex-no-gui`；确保 EasyRead 能看到 `/Library/TeX/texbin`。**Windows：** `winget install Git.Git` 与 `winget install MiKTeX.MiKTeX`；在 MiKTeX Console 中提前安装/更新所需包。bd/Dolt 使用帮助脚本或[上游安装方式](https://github.com/gastownhall/beads/blob/v1.4.0/docs/getting-started/installation.md)。Agent 使用 [Codex](https://developers.openai.com/codex/cli/) 或 [Claude Code](https://code.claude.com/docs/en/setup) 的安装/登录说明，安装后重启桌面应用/服务。
 
 TeX 不在标准 PATH 时，可为服务设置 `EASYREAD_TEX_PDFLATEX`、`EASYREAD_TEX_XELATEX`、`EASYREAD_TEX_LUALATEX`，值为可执行文件路径而非 shell 命令。`EASYREAD_TEX_BIBTEX` 与 `EASYREAD_TEX_BIBER` 同样可覆盖文献工具的可执行路径；网页只接收三个固定 TeX 引擎名。路径存在的绿色探测不等于论文需要的所有宏包都已安装。
 
 ## 部署、升级与验证
 
-参见[完整 Docker 部署](docker.md)。`.env.example` 与 Compose 提供 `BEADS_VERSION=1.3.4`、`DOLT_VERSION=2.7.5`、`DOLT_SHA256`（换 Dolt 版本时必填）和 `EASYREAD_TEXLIVE_PACKAGES`（APT 包列表，镜像源保留版本时可用 `包名=版本`）。Codex/Claude 原有版本开关独立保留。完整镜像通过官方 npm 包安装两者的原生平台二进制（含 npm 完整性校验）；`CLAUDE_CODE_VERSION` 接受 stable/latest 或固定版本。`easyread-cli update` 同时兼容 npm 安装与既有原生安装，不改变登录目录。根 Dockerfile 还可用 `PYTHON_IMAGE`/`NODE_IMAGE` 固定基础镜像。安装脚本核对 bd 发行 checksum 清单与固定/手工覆盖的 Dolt 校验值，并保存第三方许可证。测试新依赖适配不需要改 EasyRead 版本号。
+参见[完整 Docker 部署](docker.md)。`.env.example` 与 Compose 提供 `BEADS_VERSION=1.4.0`、`DOLT_VERSION=2.7.5`、`DOLT_SHA256`（换 Dolt 版本时必填）和 `EASYREAD_TEXLIVE_PACKAGES`（APT 包列表，镜像源保留版本时可用 `包名=版本`）。Codex/Claude 原有版本开关独立保留。完整镜像通过官方 npm 包安装两者的原生平台二进制（含 npm 完整性校验）；`CLAUDE_CODE_VERSION` 接受 stable/latest 或固定版本。`easyread-cli update` 同时兼容 npm 安装与既有原生安装，不改变登录目录。根 Dockerfile 还可用 `PYTHON_IMAGE`/`NODE_IMAGE` 固定基础镜像。安装脚本核对 bd 发行 checksum 清单与固定/手工覆盖的 Dolt 校验值，并保存第三方许可证。测试新依赖适配不需要改 EasyRead 版本号。
 
 原生依赖变化必须重建**根 Dockerfile 的 full 目标**，不能只用 `docker/Dockerfile.app` 的代码更新路径；该路径检查新运行时，缺失时明确失败，不会把旧的 CLI-only 镜像伪装成完整研究镜像。数据与 CLI HOME 卷持续保留，依赖重建不覆盖用户登录文件。不要把 `docker compose down -v` 当作升级步骤。
 
-升级 Beads 前阅读[上游升级说明](https://github.com/gastownhall/beads/blob/v1.3.4/docs/getting-started/installation.md#updating-bd)，完整备份后在副本验证。数据库迁移可能无法降级，EasyRead 不会在导入项目时自动运行上游迁移/hooks 安装命令。TeX 升级应使用实际论文和所选引擎重新编译验证。前端编辑器依赖独立构建，不需要部署 Aldine/TeXlyre 服务。
+升级 Beads 前阅读[上游升级说明](https://github.com/gastownhall/beads/blob/v1.4.0/docs/getting-started/installation.md#updating-bd)，完整备份 `.beads/` 后在副本验证。bd 1.4.0 对旧项目需要显式执行单向 schema 迁移（不可降级），EasyRead 不会在打开或导入项目时自动运行上游迁移/hooks 安装命令。TeX 升级应使用实际论文和所选引擎重新编译验证。前端编辑器依赖独立构建，不需要部署 Aldine/TeXlyre 服务。
 
 ```bash
 python -m unittest discover -s tests -p test_workspace_latex.py -v

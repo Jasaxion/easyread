@@ -462,13 +462,15 @@ class WorkspaceRemoteEnvironmentTest(unittest.TestCase):
     def test_versions_are_runnable_and_beads_supported_range_is_fresh(self):
         def run(args, cwd, env):
             if args[0].endswith('/bd'):
-                return 'bd version 1.3.4\n'
+                return 'bd version 1.4.0 (98652e20e)\n'
             return 'tool version 1.0\n'
         with tempfile.TemporaryDirectory() as tmp, patch.object(remote_environment.shutil, 'which', side_effect=lambda name: '/test/' + name), patch.object(remote_environment.session_cli, 'executable', return_value='/test/codex'), patch.object(remote_environment.beads_cli, 'execute', side_effect=run) as execute, patch.object(remote_environment.importlib.util, 'find_spec', return_value=object()):
             with patch.dict(os.environ, {'EASYREAD_BEADS_COMMAND': 'bd', 'EASYREAD_GIT_COMMAND': 'git'}):
                 ready = remote_environment.check(tmp)
                 self.assertTrue(ready['ok'], ready)
                 self.assertTrue(any(call.args[0] == ['/test/bd', '--version'] for call in execute.call_args_list))
+                execute.side_effect = lambda args, cwd, env: 'bd version 1.3.4\n' if args[0] == '/test/bd' else 'version 1.0'
+                self.assertTrue(remote_environment.check(tmp)['ok'])
                 execute.side_effect = lambda args, cwd, env: 'bd version 9.0.0' if args[0] == '/test/bd' else 'version 1.0'
                 unsupported = remote_environment.check(tmp)
                 self.assertFalse(unsupported['ok'])

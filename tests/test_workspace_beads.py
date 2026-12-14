@@ -20,7 +20,7 @@ class BeadsTest(unittest.TestCase):
         (self.db / 'embeddeddolt/research/.dolt').mkdir(parents=True)
         (self.db / 'metadata.json').write_text(json.dumps({'database': 'dolt', 'backend': 'dolt', 'dolt_mode': 'embedded', 'dolt_database': 'research', 'project_id': 'sample'}))
         (self.db / 'config.yaml').write_text('# Defaults\n')
-        (self.db / '.local_version').write_text('1.3.4')
+        (self.db / '.local_version').write_text('1.4.0')
         (self.root / '.git').mkdir()
         (self.root / '.git/config').write_text('[core]\nrepositoryformatversion = 0\nbare = false\n')
 
@@ -65,23 +65,28 @@ class BeadsTest(unittest.TestCase):
 
     def test_environment_has_no_host_selectors_credentials_or_user_config(self):
         with patch.dict(os.environ, {'BEADS_DIR': '/unrelated', 'BD_DB': '/other', 'BEADS_DOLT_SERVER_HOST': 'remote',
+                                      'BD_ALLOW_MIGRATE': '1', 'BD_ALLOW_REMOTE_MIGRATE': '1',
                                       'DOLT_CLI_PASSWORD': 'secret', 'GIT_CONFIG_COUNT': '50', 'LD_PRELOAD': '/bad', 'OPENAI_API_KEY': 'secret'}):
             env = beads_cli.environment(self.root, self.root / 'isolated-home')
         self.assertEqual(env['BEADS_DIR'], str(self.db))
         self.assertEqual(env['BD_DB'], str(self.db / 'dolt'))
         self.assertNotIn('BEADS_DOLT_SERVER_HOST', env); self.assertNotIn('OPENAI_API_KEY', env)
+        self.assertNotIn('BD_ALLOW_MIGRATE', env); self.assertNotIn('BD_ALLOW_REMOTE_MIGRATE', env)
         self.assertNotIn('DOLT_CLI_PASSWORD', env); self.assertNotIn('LD_PRELOAD', env)
         self.assertEqual(env['BD_ROUTING_DEFAULT'], '.'); self.assertEqual(env['BD_NO_HOOKS'], 'true')
         self.assertEqual(env['BD_IMPORT_AUTO'], 'false'); self.assertNotEqual(env['HOME'], os.environ.get('HOME'))
+        self.assertEqual(env['BEADS_NO_DAEMON'], '1'); self.assertEqual(env['DOLT_CLI_NO_METRICS'], '1')
+        self.assertEqual(env['BD_LAST_TOUCHED_FALLBACK'], '0'); self.assertEqual(env['BD_NO_PARTIAL_ID_NOTICE'], '1')
 
     def test_strict_readonly_and_version_guard(self):
         calls = []
         def execute(command, root, env):
             calls.append(command)
-            return 'bd version 1.3.4 (official)' if '--version' in command else '[]'
+            return 'bd version 1.4.0 (98652e20e)' if '--version' in command else '[]'
         with patch.object(beads_cli.shutil, 'which', return_value='/trusted/bd'), patch.object(beads_cli, 'execute', side_effect=execute):
             client = beads_cli.Client(self.root)
             self.assertEqual(client.run(['list']), [])
+            self.assertEqual(client.version, '1.4.0')
             self.assertIn('--readonly', calls[-1]); self.assertIn('--sandbox', calls[-1])
             self.assertIn('--db=' + str(self.db / 'dolt'), calls[-1])
             (self.db / '.local_version').write_text('old')
@@ -89,6 +94,36 @@ class BeadsTest(unittest.TestCase):
                 client.run(['create', '--title=test'], write=True)
             self.assertEqual(error.exception.code, 'beads_version')
             self.assertFalse(any('create' in cmd for cmd in calls))
+
+    def test_v140_atomic_if_revision_guard_and_exit_13_conflict_mapping(self):
+        for version, expect_cas in (('1.4.0', True), ('1.3.4', False)):
+            calls = []
+            class Fake:
+                def __init__(self, root):
+                    self.version = version
+                def run(self, args, *, write=False):
+                    calls.append((write, list(args)))
+                    if not write:
+                        status = 'closed' if any('research-closed' in a for a in args) else 'open'
+                        return [{'id': 'research-closed' if status == 'closed' else 'research-1', 'status': status, 'revision': '42'}]
+                    return {}
+            with self.subTest(version=version), patch.object(beads, 'Client', Fake):
+                beads.action(self.root, 'update', {'id': 'research-1', 'expected_revision': '42', 'title': 'Renamed'})
+                self.assertEqual(calls[-1], (True, ['update', *(['--if-revision=42'] if expect_cas else []), '--title=Renamed', '--', 'research-1']))
+                beads.action(self.root, 'update', {'id': 'research-1', 'expected_revision': '42', 'labels': ['only-label']})
+                self.assertEqual(calls[-1], (True, ['update', '--set-labels=only-label', '--', 'research-1']))
+                beads.action(self.root, 'update', {'id': 'research-1', 'expected_revision': '42', 'status': 'closed'})
+                self.assertEqual(calls[-1], (True, ['close', *(['--if-revision=42'] if expect_cas else []), '--', 'research-1']))
+                beads.action(self.root, 'update', {'id': 'research-closed', 'expected_revision': '42', 'status': 'open'})
+                self.assertEqual(calls[-1], (True, ['reopen', *(['--if-revision=42'] if expect_cas else []), '--', 'research-closed']))
+        with self.assertRaises(WorkspaceError) as conflict:
+            beads_cli.execute([sys.executable, '-c', 'import sys; sys.exit(13)'], self.root, os.environ.copy())
+        self.assertEqual(conflict.exception.status, 409)
+        self.assertEqual(conflict.exception.code, 'beads_conflict')
+        with self.assertRaises(WorkspaceError) as json_err:
+            beads_cli.execute([sys.executable, '-c', 'import sys; sys.stderr.write(\'{"error": "schema migration required"}\'); sys.exit(1)'], self.root, os.environ.copy())
+        self.assertEqual(json_err.exception.code, 'beads_command_failed')
+        self.assertEqual(str(json_err.exception), 'schema migration required')
 
     def test_fields_are_validated_before_any_cli_or_lookup(self):
         with patch.object(beads, 'Client') as client:

@@ -37,7 +37,7 @@ CMD ["python", "-m", "easyread", "serve"]
 
 # Heavy dependencies are independent of app source, so UI updates reuse them.
 FROM python-deps AS full-deps
-ARG BEADS_VERSION=1.3.4
+ARG BEADS_VERSION=1.4.0
 ARG DOLT_VERSION=2.7.5
 # Required for an unpinned Dolt version; use the release asset SHA-256.
 ARG DOLT_SHA256=

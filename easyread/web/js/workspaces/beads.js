@@ -3,7 +3,7 @@
   "use strict";
   const B = W.beads = {};
   B.statuses = () => ({ open: PR.t("待处理"), in_progress: PR.t("进行中"), blocked: PR.t("受阻"), deferred: PR.t("已推迟"), closed: PR.t("已完成") });
-  B.types = () => ({ task: PR.t("任务"), bug: PR.t("缺陷"), feature: PR.t("功能"), epic: PR.t("史诗"), chore: PR.t("维护") });
+  B.types = () => ({ task: PR.t("任务"), bug: PR.t("缺陷"), feature: PR.t("功能"), epic: PR.t("史诗"), chore: PR.t("维护"), decision: PR.t("决策"), spike: PR.t("调研"), story: PR.t("用户故事"), milestone: PR.t("里程碑") });
   B.lane = (issue, blocked) => issue.status !== "closed" && blocked.has(issue.id) ? "blocked" : Object.hasOwn(B.statuses(), issue.status) ? issue.status : "other";
   B.matches = (issue, filters, ready, blocked) => {
     const haystack = [issue.id, issue.title, issue.description, issue.assignee, ...(issue.labels || [])].join(" ").toLocaleLowerCase();

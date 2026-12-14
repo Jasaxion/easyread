@@ -28,9 +28,9 @@ This guide does not install packages, change your shell or copy credentials.
    For XeLaTeX/LuaLaTeX projects also install the corresponding TeX packages.
 
 2. From the SAME reviewed checkout, explicitly install the pinned official
-   Beads 1.3.4 and Dolt 2.7.5 releases with checksum verification:
+   Beads 1.4.0 and Dolt 2.7.5 releases with checksum verification:
      python3 scripts/install_workspace_deps.py --install --prefix "$HOME/.local"
-   The Beads panel supports bd 1.3.1–1.3.4, not arbitrary latest releases.
+   The Beads panel supports bd 1.3.1–1.3.4 and 1.4.0, not arbitrary latest releases.
    Official sources: https://github.com/gastownhall/beads and
      https://docs.dolthub.com/introduction/installation
    Put their executables on the noninteractive SSH PATH. Verify:

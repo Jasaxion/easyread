@@ -145,12 +145,17 @@ def action(root, operation, body):
         # One native mutation per request. Combining a status change with edits
         # uses bd update, which enforces close blockers without --force. A pure
         # close/reopen uses the corresponding native command and its events.
+        # On bd 1.4.0, attach native --if-revision CAS except on label-only
+        # updates (bd update rejects --if-revision without a scalar field edit).
+        use_cas = getattr(client, 'version', '') == '1.4.0' and bool(re.fullmatch(r'-?(?:0|[1-9][0-9]*)', expected))
+        cas = ['--if-revision=' + expected] if use_cas else []
         if flags == ['--status=closed']:
-            args = ['close', '--', issue_id]
+            args = ['close', *cas, '--', issue_id]
         elif flags == ['--status=open'] and current['status'] == 'closed':
-            args = ['reopen', '--', issue_id]
+            args = ['reopen', *cas, '--', issue_id]
         else:
-            args = ['update', *flags, '--', issue_id]
+            field_cas = cas if any(not flag.startswith('--set-labels=') for flag in flags) else []
+            args = ['update', *field_cas, *flags, '--', issue_id]
         client.run(args, write=True)
         # Do not turn an accepted write into a failure if a follow-up read locks.
         # The UI loads authoritative details separately; this is just an identity.

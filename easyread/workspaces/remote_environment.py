@@ -60,7 +60,7 @@ def check(workspace, engine='codex'):
 
     executable('git', git.executable(), ['--version'], 'Install runnable Git')
     executable('bd', shutil.which(os.environ.get('EASYREAD_BEADS_COMMAND', 'bd')), ['--version'],
-               'Install supported bd 1.3.1–1.3.4 (pinned official 1.3.4): python scripts/install_workspace_deps.py --install')
+               'Install supported bd 1.3.1–1.3.4 or 1.4.0 (pinned official 1.4.0): python scripts/install_workspace_deps.py --install')
     executable('dolt', shutil.which('dolt'), ['version'], 'Install Dolt required by Beads')
     executable('latexmk', shutil.which('latexmk'), ['-v'], 'Install latexmk (TeX Live or MiKTeX)')
     executable('pdflatex', latex._executable('pdflatex'), ['--version'],
