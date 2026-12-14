@@ -26,9 +26,9 @@ def supported_version(exe, cwd, env, execute, *, fresh=False):
             return cached[1]
         _CACHE.pop(exe, None)
     output = execute([exe, '--version'], cwd, env).strip()
-    match = re.search(r'^bd version (1\.3\.[1-4])(?:\s|$)', output)
+    match = re.search(r'^bd version (1\.3\.[1-4]|1\.4\.0)(?:\s|$)', output)
     if not match:
-        raise WorkspaceError('The Beads panel supports bd 1.3.1–1.3.4; use the pinned official 1.3.4 release', 409, 'beads_version')
+        raise WorkspaceError('The Beads panel supports bd 1.3.1–1.3.4 and 1.4.0; use the pinned official 1.4.0 release', 409, 'beads_version')
     version = match[1]
     if identity is not None:
         with _LOCK:

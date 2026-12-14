@@ -108,9 +108,11 @@ def environment(root, home):
                XDG_CONFIG_HOME=str(home), XDG_DATA_HOME=str(home), XDG_CACHE_HOME=str(home),
                DOLT_ROOT_PATH=str(home), USER='EasyRead', LOGNAME='EasyRead', PWD=str(root),
                BEADS_DIR=str(root / '.beads'), BEADS_DB=str(root / '.beads/dolt'), BD_DB=str(root / '.beads/dolt'),
+               BEADS_NO_DAEMON='1', DOLT_CLI_NO_METRICS='1',
                BD_NON_INTERACTIVE='1', BD_NO_HOOKS='true', BD_NO_PUSH='true', BD_IMPORT_AUTO='false',
                BD_EXPORT_AUTO='false', BD_EXPORT_GIT_ADD='false', BD_BACKUP_ENABLED='false',
                BD_EVENTS_EXPORT='false', BD_DISABLE_METRICS='1', DO_NOT_TRACK='1',
+               BD_LAST_TOUCHED_FALLBACK='0', BD_NO_PARTIAL_ID_NOTICE='1',
                BD_ROUTING_MODE='manual', BD_ROUTING_DEFAULT='.', BD_ROUTING_MAINTAINER='.', BD_ROUTING_CONTRIBUTOR='.',
                BD_CONTRIBUTOR_AUTO_ROUTE='false', BD_CONTRIBUTOR_PLANNING_REPO='.',
                GIT_CONFIG_NOSYSTEM='1', GIT_CONFIG_SYSTEM=os.devnull, GIT_CONFIG_GLOBAL=os.devnull,
@@ -168,8 +170,17 @@ def execute(command, root, env):
         kill()
         raise WorkspaceError('Beads output exceeded the panel limit; use native bd', 413, 'beads_output_limit')
     stdout, stderr = (bytes(value).decode('utf-8', errors='replace') for value in buffers)
+    if proc.returncode == 13:
+        raise WorkspaceError('Task changed elsewhere. Reload it before saving; your edits have not been applied.', 409, 'beads_conflict')
     if proc.returncode:
-        raise WorkspaceError((stderr or stdout or 'Beads command failed')[-3000:], 409, 'beads_command_failed')
+        raw = (stderr or stdout or 'Beads command failed').strip()
+        try:
+            parsed = json.loads(raw)
+            if isinstance(parsed, dict) and isinstance(parsed.get('error'), str) and parsed['error'].strip():
+                raw = parsed['error'].strip()
+        except ValueError:
+            pass
+        raise WorkspaceError(raw[-3000:], 409, 'beads_command_failed')
     return stdout
 
 
@@ -183,13 +194,14 @@ class Client:
             raise WorkspaceError('This project has no initialized Beads database. Initialize it explicitly with native bd.', 409, 'beads_uninitialized')
         self.exe = str(Path(self.exe).resolve())
         self.beads = validate(self.root)
+        self.version = None
 
     def run(self, args, *, write=False):
         # Recheck immediately before every command, including multi-command actions.
         validate(self.root)
         with tempfile.TemporaryDirectory(prefix='easyread-bd-') as temp:
             env = environment(self.root, Path(temp))
-            version = supported_version(self.exe, Path(temp), env, execute, fresh=write)
+            self.version = version = supported_version(self.exe, Path(temp), env, execute, fresh=write)
             if write:
                 marker = self.beads / '.local_version'
                 if not marker.exists() or files.read_bytes(marker, 100).decode().strip() != version:

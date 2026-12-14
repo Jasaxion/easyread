@@ -23,7 +23,7 @@ import urllib.error
 import urllib.request
 import zipfile
 
-BEADS_VERSION = "1.3.4"
+BEADS_VERSION = "1.4.0"
 DOLT_VERSION = "2.7.5"
 # Release asset SHA-256 digests, not hashes of extracted executables.
 DOLT_SHA256 = {
@@ -57,7 +57,7 @@ def _fetch(url: str, destination: Path, limit: int = 256 * 1024 * 1024) -> None:
 def _version(value: str) -> str:
     value = value.removeprefix("v")
     if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.-]+)?", value):
-        raise ValueError("Use an explicit release version, for example 1.3.4")
+        raise ValueError("Use an explicit release version, for example 1.4.0")
     return value
 
 

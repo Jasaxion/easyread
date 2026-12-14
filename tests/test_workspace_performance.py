@@ -46,16 +46,17 @@ class WorkspacePerformanceTest(unittest.TestCase):
 
     def test_read_probes_are_cached_but_writes_always_probe(self):
         exe = self.root / 'bd'; exe.write_text('test executable')
-        execute = Mock(return_value='bd version 1.3.4 (test)')
+        execute = Mock(return_value='bd version 1.4.0 (98652e20e)')
         for _ in range(3):
-            self.assertEqual(beads_version.supported_version(str(exe), self.root, {}, execute), '1.3.4')
+            self.assertEqual(beads_version.supported_version(str(exe), self.root, {}, execute), '1.4.0')
         self.assertEqual(execute.call_count, 1)
         beads_version.supported_version(str(exe), self.root, {}, execute, fresh=True)
         self.assertEqual(execute.call_count, 2)
-        execute.return_value = 'bd version 9.9.9 (unsupported)'
-        with self.assertRaises(WorkspaceError):
-            beads_version.supported_version(str(exe), self.root, {}, execute, fresh=True)
-        self.assertNotIn(str(exe), beads_version._CACHE)
+        for unsupported in ('bd version 1.5.0 (unsupported)', 'bd version 9.9.9 (unsupported)'):
+            execute.return_value = unsupported
+            with self.assertRaises(WorkspaceError):
+                beads_version.supported_version(str(exe), self.root, {}, execute, fresh=True)
+            self.assertNotIn(str(exe), beads_version._CACHE)
 
     def test_atomic_binary_replacement_invalidates_probe_even_with_same_mtime(self):
         exe = self.root / 'bd'; exe.write_text('one')

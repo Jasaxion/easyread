@@ -118,3 +118,15 @@ test('busy or closed panels cannot issue writes', async () => {
   p.busy = false; p.dialog.open = false; await W.beads.mutate(p, '/create', {}, () => {});
   assert.equal(writes, 0);
 });
+
+test('UI types match all nine official user-facing Beads 1.4.0 types', () => {
+  const B = load().beads;
+  const types = B.types();
+  const expected = ['task', 'bug', 'feature', 'epic', 'chore', 'decision', 'spike', 'story', 'milestone'];
+  assert.deepEqual(Object.keys(types), expected);
+  for (const kind of ['decision', 'spike', 'story', 'milestone']) {
+    const issue = { id: 'research-' + kind, status: 'open', title: 'Check ' + kind, priority: 2, issue_type: kind };
+    assert.equal(B.matches(issue, { type: kind }, new Set(), new Set()), true);
+    assert.equal(B.matches(issue, { type: 'task' }, new Set(), new Set()), false);
+  }
+});

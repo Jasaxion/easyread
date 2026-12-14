@@ -5743,5 +5743,9 @@
   "，{n} 篇没删成": "; {n} could not be removed",
   "：": ": ",
   "；<span class=\"legend-agent\"></span>青色细线是 AI 的解释和回答，<span class=\"legend-mine\"></span>赭色细线是我的笔记，都不属于原文。": "; <span class=\"legend-agent\"></span>teal lines are AI explanations and answers, <span class=\"legend-mine\"></span>ochre lines are my notes. Neither is part of the paper.",
-  "📖 開啟閱讀": "📖 Open in Reader"
+  "📖 開啟閱讀": "📖 Open in Reader",
+  "决策": "Decision",
+  "调研": "Spike",
+  "用户故事": "Story",
+  "里程碑": "Milestone"
 }
