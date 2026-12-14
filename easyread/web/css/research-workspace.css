@@ -14,7 +14,7 @@
 .rw-source-filter { display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin:0 0 13px; }
 .rw-source-filter label { color:var(--ink-2); font-size:12px; }
 .rw-source-filter input,.rw-source-filter select { min-height:34px; max-width:min(360px,100%); border:1px solid var(--rule-2); border-radius:8px; background-color:var(--bg); padding:5px 28px 5px 9px; color:var(--ink); }
-.rw-source-options { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(300px,100%),1fr)); gap:8px; max-height:280px; overflow:auto; margin:10px 0; padding:2px; }
+.rw-source-options { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(300px,100%),1fr)); gap:8px; max-height:280px; overflow:auto; overscroll-behavior:contain; margin:10px 0; padding:2px; }
 .rw-source-option { display:flex; gap:9px; align-items:flex-start; border:1px solid var(--rule-2); border-radius:9px; padding:10px; cursor:pointer; font-size:13px; }
 .rw-source-option:has(input:checked) { border-color:var(--accent); background:var(--surface-2); }
 .rw-source-option input { flex-shrink:0; margin-top:3px; }
@@ -76,7 +76,7 @@
 .rw-quick-peek-head h2 { margin:0; font:600 17px/1.4 var(--serif-zh); }
 .rw-quick-peek-close { display:grid; width:34px; height:34px; margin-left:auto; place-items:center; border:1px solid var(--rule); border-radius:9px; background:var(--bg); color:var(--ink-2); cursor:pointer; }
 .rw-quick-peek-close:hover { border-color:var(--accent); color:var(--ink); }
-.rw-quick-peek-body { display:grid; align-content:start; gap:12px; min-height:0; overflow:auto; padding:18px 16px 28px; }
+.rw-quick-peek-body { display:grid; align-content:start; gap:12px; min-height:0; overflow:auto; overscroll-behavior:contain; padding:18px 16px 28px; }
 .rw-quick-peek-title { margin:0; font:600 22px/1.38 var(--serif-zh); overflow-wrap:anywhere; }
 .rw-quick-peek-meta,.rw-quick-peek-status { margin:0; color:var(--ink-3); font-size:12px; line-height:1.6; }
 .rw-quick-peek-status { display:grid; grid-template-columns:auto 1fr; gap:4px 10px; padding:12px; border:1px solid var(--rule); border-radius:10px; background:var(--surface-2); }
