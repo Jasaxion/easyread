@@ -1,5 +1,5 @@
 /* 论文笔记工作区；颜色与阅读页主题共用。 */
-#notespanel .np-paper:has(.pn-workspace) { padding: 10px 12px 12px; overflow: auto; }
+#notespanel .np-paper:has(.pn-workspace) { padding: 10px 12px 12px; overflow: auto; overscroll-behavior: contain; }
 #notespanel .np-paper:has(.pn-workspace) > .np-tools { flex: none; flex-wrap: wrap; }
 #notespanel .np-paper:has(.pn-workspace) > .np-tools .hint { color: var(--ink-2); font-size: 12px; }
 .pn-workspace { --note-split: 58%; flex: 1; min-height: 380px; display: grid; grid-template-rows: minmax(230px, var(--note-split)) 10px minmax(130px, 1fr); }
@@ -18,7 +18,7 @@
 .pn-format .tiptap-button-text { white-space: nowrap; }
 .pn-content { flex: 1; min-height: 0; overflow: hidden; }
 .pn-rich-pane, .pn-source, .pn-rich { height: 100%; }
-.pn-rich-pane { overflow: auto; }
+.pn-rich-pane { overflow: auto; overscroll-behavior: contain; }
 .pn-prose { min-height: 100%; padding: 14px 16px 36px; outline: none; zoom: var(--note-zoom, 1); font: 15px/1.9 var(--reader-zh); overflow-wrap: anywhere; }
 .pn-prose p { margin: 0 0 .8em; }
 .pn-prose:has(> p:only-child > br.ProseMirror-trailingBreak:only-child)::before { content: attr(data-placeholder); color: var(--ink-2); font: 13px/1.8 var(--ui); float: left; height: 0; pointer-events: none; }
@@ -30,7 +30,7 @@
 .pn-prose ul, .pn-prose ol { padding-left: 1.6em; margin: .5em 0; }
 .pn-prose li p { margin: .2em 0; }
 .pn-prose blockquote { border-left: 3px solid var(--accent); padding: 2px 12px; margin: .8em 0; color: var(--ink-2); }
-.pn-prose pre { background: var(--surface-2); padding: 10px; border-radius: 6px; overflow: auto; }
+.pn-prose pre { background: var(--surface-2); padding: 10px; border-radius: 6px; overflow: auto; overscroll-behavior-x: contain; }
 .pn-prose code { font: .9em/1.65 var(--reader-code); background: var(--surface-2); border-radius: 3px; padding: 1px 3px; }
 .pn-prose pre code { background: none; padding: 0; }
 .pn-prose table { border-collapse: collapse; width: 100%; font-size: 13px; }
@@ -39,12 +39,12 @@
 .pn-prose a { color: var(--accent); text-decoration: underline; }
 .pn-prose .tiptap-mathematics-render { display: inline-block; cursor: pointer; border-radius: 3px; }
 .pn-prose .tiptap-mathematics-render:hover, .pn-prose .ProseMirror-selectednode { background: var(--accent-soft-2); outline: 1px solid var(--accent); }
-.pn-prose [data-type="block-math"] { display: block; overflow-x: auto; }
+.pn-prose [data-type="block-math"] { display: block; overflow-x: auto; overscroll-behavior-x: contain; }
 .pn-prose ul[data-type="taskList"] { list-style: none; padding: 0; }
 .pn-prose li[data-checked] { display: flex; gap: 8px; align-items: baseline; }
 .pn-prose li[data-checked] > label { flex: none; }
 .pn-prose li[data-checked] > div { flex: 1; min-width: 0; }
-.pn-workspace #paperNote { display: block; height: 100%; min-height: 0; border-radius: 0; box-shadow: none; padding: 12px; zoom: var(--note-zoom, 1); font: 13px/1.85 var(--reader-code), var(--reader-zh); overflow: auto; }
+.pn-workspace #paperNote { display: block; height: 100%; min-height: 0; border-radius: 0; box-shadow: none; padding: 12px; zoom: var(--note-zoom, 1); font: 13px/1.85 var(--reader-code), var(--reader-zh); overflow: auto; overscroll-behavior: contain; }
 .pn-workspace #paperNote:focus { box-shadow: none; outline: none; }
 .pn-map-svg .markmap-node foreignObject { cursor: pointer; }
 .pn-formula { display: flex; gap: 5px; align-items: center; flex-wrap: wrap; border-bottom: 1px solid var(--rule); padding: 7px; font-size: 12px; }
@@ -110,7 +110,7 @@ body:has(#notespanel.pn-expanded) .tiptap-popover, body:has(#notespanel.pn-expan
 #paper .pn-source-links .btn { padding: 3px; opacity: .65; }
 #paper .pn-source-links .btn:hover { opacity: 1; }
 #paper .pn-source-highlight { background: var(--accent-soft); }
-.pn-reference-menu { position: fixed; inset: auto; margin: 0; width: min(290px, calc(100vw - 16px)); max-height: 210px; overflow: auto; padding: 5px; border: 1px solid var(--rule); border-radius: 8px; background: var(--surface); color: var(--ink); box-shadow: var(--shadow); }
+.pn-reference-menu { position: fixed; inset: auto; margin: 0; width: min(290px, calc(100vw - 16px)); max-height: 210px; overflow: auto; overscroll-behavior: contain; padding: 5px; border: 1px solid var(--rule); border-radius: 8px; background: var(--surface); color: var(--ink); box-shadow: var(--shadow); }
 .pn-reference-menu .btn { display: block; width: 100%; text-align: left; white-space: normal; margin-bottom: 4px; }
 @media(max-width: 759px) { #paper .pn-source-links { right: 0; top: -20px; } }
 

@@ -9,7 +9,7 @@
 .dock-group { display: flex; flex-direction: column; min-width: 0; min-height: 0; position: relative; }
 .dock-head { display: flex; align-items: center; gap: 5px; min-height: 36px; padding: 0 7px;
   border-bottom: 1px solid var(--rule); font: 400 13px/1.4 var(--ui); background: var(--surface-2); }
-.dock-tabs { display: flex; align-items: center; gap: 2px; min-width: 0; overflow-x: auto; scrollbar-width: thin; }
+.dock-tabs { display: flex; align-items: center; gap: 2px; min-width: 0; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: thin; }
 .dock-tab-item { display: flex; align-items: center; flex: 0 0 auto; max-width: 160px; padding-inline-end: 3px;
   height: 28px; color: var(--ink-2); border-radius: 6px; }
 .dock-tab-item:hover { background: var(--accent-soft); }
@@ -35,7 +35,7 @@
 }
 #readerDock[hidden], #readerDock [hidden], .side-panel[hidden] { display: none !important; }
 #readerDock .side-panel.pn-expanded { position: fixed; inset: 0; width: 100vw; z-index: 90; }
-.dock-resource { overflow: auto; }
+.dock-resource { overflow: auto; overscroll-behavior: contain; }
 .dock-resource .media-preview { padding: 16px; }
 .dock-resource .media-caption { white-space: pre-line; }
 .dock-resource .media-image img { max-width: 100%; height: auto; cursor: zoom-in; }

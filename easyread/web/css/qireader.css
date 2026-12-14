@@ -149,6 +149,7 @@
 .qr-auth-shell {
   flex: 1;
   overflow-y: auto;
+  overscroll-behavior: contain;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -353,6 +354,7 @@
 .qr-feeds-tree {
   flex: 1;
   overflow-y: auto;
+  overscroll-behavior: contain;
   padding: 0 8px 12px;
 }
 
@@ -540,6 +542,7 @@
 .qr-entry-list {
   flex: 1;
   overflow-y: auto;
+  overscroll-behavior: contain;
   padding: 8px;
   display: flex;
   flex-direction: column;
@@ -696,6 +699,7 @@
   flex: 1;
   overflow-y: auto;
   overflow-x: hidden;
+  overscroll-behavior: contain;
   padding: 28px 24px calc(80px + env(safe-area-inset-bottom, 0px));
 }
 
@@ -858,6 +862,7 @@
   border-radius: 8px;
   background: var(--surface-2);
   overflow-x: auto;
+  overscroll-behavior-x: contain;
   font-size: 0.84em;
   line-height: 1.58;
   font-family: var(--mono);
@@ -879,6 +884,7 @@
 .qr-article-body table {
   display: block;
   overflow-x: auto;
+  overscroll-behavior-x: contain;
   max-width: 100%;
   border-collapse: collapse;
   width: 100%;
@@ -1036,6 +1042,7 @@
   .qr-reader-bar-scroll {
     flex-wrap: nowrap;
     overflow-x: auto;
+    overscroll-behavior-x: contain;
     scrollbar-width: none;
     -webkit-overflow-scrolling: touch;
   }

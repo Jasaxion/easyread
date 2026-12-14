@@ -1,5 +1,5 @@
 /* Figure references inherit the reader's paper, ink and annotation colors. */
-.media-hover { max-height: min(600px, calc(100vh - 100px)); overflow: auto; }
+.media-hover { max-height: min(600px, calc(100vh - 100px)); overflow: auto; overscroll-behavior: contain; }
 .media-title { color: var(--ink); font-weight: 600; padding-bottom: 8px; }
 .media-image { display: block; background: white; border-radius: 3px; overflow: hidden; }
 .media-image img { display: block; width: 100%; height: 240px; object-fit: contain; }
@@ -7,7 +7,7 @@
 .media-caption { margin: 10px 0; color: var(--ink-2); font: 12px/1.7 var(--ui); overflow-wrap: anywhere; }
 .media-footer { display: flex; gap: 6px; align-items: center; color: var(--ink-3); font: 11px/1.5 var(--ui); }
 .media-footer > span { flex: 1; }
-.media-table-scroll { overflow: auto; max-height: 260px; color: var(--ink); }
+.media-table-scroll { overflow: auto; overscroll-behavior: contain; max-height: 260px; color: var(--ink); }
 .media-table-scroll table { border-collapse: collapse; width: 100%; font: 12px/1.65 var(--ui); }
 .media-table-scroll th, .media-table-scroll td { padding: 7px 9px; border-bottom: 1px solid var(--rule); text-align: left; white-space: nowrap; }
 .media-table-scroll th { background: var(--surface-2); font-weight: 600; }
@@ -40,7 +40,7 @@
 .media-picker-head > div { flex: 1; }
 .media-picker-head h3 { margin: 0 0 5px; font: 600 17px/1.5 var(--ui); }
 .media-picker-head p { margin: 0; font: 12px/1.7 var(--ui); color: var(--ink-3); }
-.media-picker-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-content: start; gap: 20px 18px; min-height: 0; overflow-y: auto; padding: 2px; }
+.media-picker-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-content: start; gap: 20px 18px; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 2px; }
 .media-picker-option { display: flex; flex-direction: column; gap: 8px; min-width: 0; padding: 0 0 10px; border: 0; border-bottom: 1px solid var(--rule); background: transparent; color: var(--ink); text-align: left; cursor: pointer; }
 .media-option-thumb { display: block; width: 100%; height: 152px; overflow: hidden; border: 1px solid var(--rule); border-radius: 4px; background: #fff; }
 .media-option-thumb .media-image { height: 100%; }

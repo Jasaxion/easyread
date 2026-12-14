@@ -21,7 +21,7 @@
 .zt-opt input { margin-top: 3px; }
 .zt-more { margin: 6px 0 10px; font-size: 12.5px; }
 .zt-more summary { cursor: pointer; color: var(--accent); }
-.zt-list { max-height: 180px; overflow: auto; margin: 6px 0 0; padding-left: 18px; }
+.zt-list { max-height: 180px; overflow: auto; overscroll-behavior: contain; margin: 6px 0 0; padding-left: 18px; }
 .zt-list li { margin: 3px 0; }
 .zt-list small { display: block; color: var(--ink-3); word-break: break-all; }
 .zt-bar { height: 6px; border-radius: 3px; background: var(--rule); overflow: hidden; margin: 6px 0 10px; }

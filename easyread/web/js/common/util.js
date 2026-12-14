@@ -456,4 +456,100 @@ window.PR = window.PR || {};
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape" && PR.$("#ctxmenu.open")) { e.preventDefault(); PR.closeMenu(); }
   });
+
+  /* 侧边栏、抽屉、浮层与弹窗滚轮隔离：鼠标在哪个独立面板上滚动，只控制该区域内的滚动条，触顶/触底或无滚动条时绝不穿透到下层正文 */
+  const SCROLL_ISOLATION_BOUNDARIES = [
+    "#chatpanel",
+    "#notespanel",
+    "#researchpanel",
+    "#pageview",
+    "#readerDock",
+    "#drawer",
+    "#scrim",
+    "#stickerPanel",
+    ".ch-menu",
+    ".ch-list",
+    "#qrFeedsPane",
+    "#qrListPane",
+    "#qrReaderPane",
+    "#qrTypePopover",
+    "#qrDrawerBackdrop",
+    "#side",
+    "#detail",
+    "#librarySideBackdrop",
+    "#libraryTypePanel",
+    ".ws-sidebar",
+    ".ws-companion",
+    ".ws-file-pane",
+    ".ws-pdf-pane",
+    ".rw-quick-peek",
+    ".rw-quick-peek-scrim",
+    ".dialog-backdrop",
+    "dialog",
+    ".menu",
+    "#popover:has(.selection-translation)",
+    ".pr-dropdown-menu",
+    ".pr-task-modal",
+    ".media-picker-backdrop"
+  ].join(", ");
+
+  function overflowAllowsScroll(el, axis) {
+    const tag = String(el.tagName || "").toUpperCase();
+    const cs = typeof window !== "undefined" && typeof window.getComputedStyle === "function"
+      ? window.getComputedStyle(el)
+      : el.style;
+    const ov = cs ? (axis === "x" ? cs.overflowX : cs.overflowY) : "";
+    if (ov === "auto" || ov === "scroll" || ov === "overlay") return true;
+    if (axis === "y" && tag === "TEXTAREA" && ov !== "hidden" && !el.disabled) return true;
+    if (axis === "y" && tag === "SELECT" && (el.multiple || Number(el.size) > 1) && ov !== "hidden" && !el.disabled) return true;
+    return false;
+  }
+
+  function axisScrollState(el, axis, delta) {
+    if (!overflowAllowsScroll(el, axis)) return "none";
+    const scrollSize = axis === "x" ? Number(el.scrollWidth || 0) : Number(el.scrollHeight || 0);
+    const clientSize = axis === "x" ? Number(el.clientWidth || 0) : Number(el.clientHeight || 0);
+    if (scrollSize <= clientSize + 1) return "none";
+    const pos = axis === "x" ? Number(el.scrollLeft || 0) : Number(el.scrollTop || 0);
+    if (delta < 0) return pos > 0 ? "can-scroll" : "at-limit";
+    if (delta > 0) return pos + clientSize < scrollSize - 0.5 ? "can-scroll" : "at-limit";
+    return "none";
+  }
+
+  PR.shouldPreventIsolatedWheel = function (e) {
+    if (!e || e.defaultPrevented || e.ctrlKey || e.metaKey) return false;
+    const targetEl = e.target && e.target.nodeType === 1
+      ? e.target
+      : (e.target?.parentElement || null);
+    if (!targetEl || typeof targetEl.closest !== "function") return false;
+    let boundary = null;
+    try { boundary = targetEl.closest(SCROLL_ISOLATION_BOUNDARIES); }
+    catch (_) { return false; }
+    if (!boundary) return false;
+
+    const rawX = Number(e.deltaX || 0);
+    const rawY = Number(e.deltaY || 0);
+    const effX = rawX || (e.shiftKey && !rawX ? rawY : 0);
+    const effY = e.shiftKey && !rawX ? 0 : rawY;
+    if (!effX && !effY) return false;
+
+    const primaryAxis = Math.abs(effX) > Math.abs(effY) ? "x" : "y";
+    const primaryDelta = primaryAxis === "x" ? effX : effY;
+
+    let node = targetEl;
+    while (node && node.nodeType === 1) {
+      const st = axisScrollState(node, primaryAxis, primaryDelta);
+      if (st === "can-scroll") return false;
+      if (st === "at-limit") return true;
+      if (node === boundary) break;
+      node = node.parentElement || null;
+    }
+    return true;
+  };
+
+  if (typeof document !== "undefined" && typeof document.addEventListener === "function") {
+    document.addEventListener("wheel", (e) => {
+      if (PR.shouldPreventIsolatedWheel(e)) e.preventDefault();
+    }, { passive: false });
+  }
 })(window.PR);

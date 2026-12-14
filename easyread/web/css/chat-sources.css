@@ -1,5 +1,5 @@
 #chatSources {
-  box-sizing: border-box; width: min(470px, calc(100vw - 28px)); max-height: 84dvh; overflow: auto;
+  box-sizing: border-box; width: min(470px, calc(100vw - 28px)); max-height: 84dvh; overflow: auto; overscroll-behavior: contain;
   border: 1px solid var(--rule); border-radius: 12px; padding: 20px; background: var(--surface); color: var(--ink);
 }
 #chatSources::backdrop { background: rgba(25, 24, 22, .35); }
@@ -13,7 +13,7 @@
 #chatSources input:is([type=checkbox],[type=radio]) { margin: 0; flex: none; accent-color: var(--accent); }
 #chatSources input[type=search] { width: 100%; box-sizing: border-box; }
 .source-all { margin: 10px 0 6px; font-size: 13px; }
-.source-list { max-height: 42dvh; overflow: auto; margin-bottom: 6px; border-block: 1px solid var(--rule); }
+.source-list { max-height: 42dvh; overflow: auto; overscroll-behavior: contain; margin-bottom: 6px; border-block: 1px solid var(--rule); }
 .source-group + .source-group { border-top: 1px solid var(--rule); }
 .source-heading { padding: 3px 2px; }
 .source-heading button { display: flex; align-items: center; gap: 5px; flex: 1; text-align: left; overflow-wrap: anywhere; background: transparent; border: 0; color: var(--ink); font: inherit; font-weight: 600; padding: 5px 0; cursor: pointer; }
