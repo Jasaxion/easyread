@@ -32,7 +32,7 @@
         // A keystroke during the request remains dirty against this saved snapshot.
         this.base = content; this.version = result.version; return true;
       } catch (error) {
-        if (error.status === 409) this.conflict = true;
+        if (error.status === 409 && error.code !== "revision_budget") this.conflict = true;
         throw error;
       } finally { this.saving = false; }
     }
