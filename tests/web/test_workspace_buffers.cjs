@@ -33,6 +33,17 @@ test('workspace buffer: 409 never retries or discards draft', async () => {
   assert.equal(buffer.conflict, true); assert.equal(buffer.content, 'draft'); assert.equal(buffer.saving, false);
   assert.equal(await buffer.save(() => { calls++; }), false); assert.equal(calls, 1);
 });
+test('workspace buffer: 409 revision_budget keeps draft retryable without false file conflict', async () => {
+  const buffer = new Buffer(file()); buffer.content = 'latex draft'; let calls = 0;
+  await assert.rejects(buffer.save(async () => {
+    calls++;
+    const error = new Error('Recovery revision budget exhausted'); error.status = 409; error.code = 'revision_budget';
+    throw error;
+  }), /Recovery revision budget exhausted/);
+  assert.equal(buffer.conflict, false); assert.equal(buffer.dirty, true); assert.equal(buffer.content, 'latex draft');
+  assert.equal(await buffer.save(async () => ({ version: 'v2' })), true);
+  assert.equal(calls, 1); assert.equal(buffer.dirty, false); assert.equal(buffer.version, 'v2');
+});
 test('workspace buffer: edit during an in-flight save stays dirty against saved snapshot', async () => {
   const buffer = new Buffer(file()); buffer.content = 'submitted'; let resolve;
   const pending = buffer.save(() => new Promise(r => { resolve = r; }));

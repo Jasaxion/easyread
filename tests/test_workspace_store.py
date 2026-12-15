@@ -294,6 +294,80 @@ class WorkspaceStoreTest(unittest.TestCase):
         self.assertFalse((self.root / files.REVISION_DIR).exists())
         self.assertEqual(path.read_text(), 'draft')
 
+    def test_clean_autosaves_prune_timely_without_exhausting_budget(self):
+        tex = self.root / 'latex-workspace/main.tex'
+        tex.parent.mkdir(parents=True)
+        tex.write_text('v0')
+        ver = files.read(self.root, 'latex-workspace/main.tex')['version']
+        for i in range(1, 351):
+            ver = files.write(self.root, 'latex-workspace/main.tex', f'v{i}', ver)['version']
+        rev = self.root / files.REVISION_DIR
+        entries = list(rev.rglob('*'))
+        self.assertLessEqual(len(entries), files.KEEP_CLEAN_REVISIONS * 2)
+        self.assertEqual(list(rev.glob('*/draft')), [])
+        self.assertEqual(tex.read_text(), 'v350')
+        # Under tight MAX_REVISION_ENTRIES=3, clean revisions evict to make room,
+        # while a real conflict revision is never evicted and triggers revision_budget.
+        files.delete(self.root, files.REVISION_DIR)
+        with patch.object(files, 'MAX_REVISION_ENTRIES', 3):
+            ver = files.write(self.root, 'latex-workspace/main.tex', 'tight-1', ver)['version']
+            ver = files.write(self.root, 'latex-workspace/main.tex', 'tight-2', ver)['version']
+            self.assertEqual(tex.read_text(), 'tight-2')
+            relocate = files.relocate
+            def race(source, dest):
+                if source == tex:
+                    source.write_text('Agent race')
+                relocate(source, dest)
+            with patch.object(files, 'relocate', side_effect=race):
+                with self.assertRaises(WorkspaceError) as conflict:
+                    files.write(self.root, 'latex-workspace/main.tex', 'draft-race', ver)
+            self.assertEqual((conflict.exception.status, conflict.exception.code), (409, 'file_conflict'))
+            fresh_ver = files.read(self.root, 'latex-workspace/main.tex')['version']
+            with self.assertRaises(WorkspaceError) as budget:
+                files.write(self.root, 'latex-workspace/main.tex', 'after-conflict', fresh_ver)
+            self.assertEqual((budget.exception.status, budget.exception.code), (409, 'revision_budget'))
+            self.assertEqual(len(list(rev.glob('*/draft'))), 1)
+
+    def test_diverged_open_descriptor_revision_survives_subsequent_clean_pruning(self):
+        path = self.root / 'README.md'
+        ver = files.read(self.root, path.name)['version']
+        with path.open('r+b') as agent:
+            ver = files.write(self.root, path.name, 'save-1', ver)['version']
+            agent.seek(0)
+            agent.write(b'late Agent write after successful save')
+            agent.truncate()
+        for i in range(2, 25):
+            ver = files.write(self.root, path.name, f'save-{i}', ver)['version']
+        disks = [p.read_bytes() for p in (self.root / files.REVISION_DIR).glob('*/disk')]
+        self.assertIn(b'late Agent write after successful save', disks)
+
+    def test_legacy_chained_autosave_revisions_self_heal_on_next_write(self):
+        tex = self.root / 'latex-workspace/main.tex'
+        tex.parent.mkdir(parents=True)
+        rev = self.root / files.REVISION_DIR
+        rev.mkdir()
+        # Simulate 100 saturated legacy <uuid32>/{disk,draft} autosave folders (300 entries)
+        # plus 1 genuine unchained conflict folder.
+        for i in range(100):
+            folder = rev / f'{i + 1:032x}'
+            folder.mkdir()
+            (folder / 'disk').write_text(f'body-{i}')
+            (folder / 'draft').write_text(f'body-{i + 1}')
+            os.utime(folder, (1700000000 + i, 1700000000 + i))
+        conflict_dir = rev / ('f' * 32)
+        conflict_dir.mkdir()
+        (conflict_dir / 'disk').write_text('agent-conflicted-disk')
+        (conflict_dir / 'draft').write_text('user-conflicted-draft')
+        tex.write_text('body-100')
+        ver = files.read(self.root, 'latex-workspace/main.tex')['version']
+        new_ver = files.write(self.root, 'latex-workspace/main.tex', 'body-101', ver)['version']
+        self.assertEqual(tex.read_text(), 'body-101')
+        self.assertNotEqual(new_ver, ver)
+        self.assertTrue((conflict_dir / 'disk').is_file())
+        self.assertEqual((conflict_dir / 'draft').read_text(), 'user-conflicted-draft')
+        remaining_entries = list(rev.rglob('*'))
+        self.assertLess(len(remaining_entries), 30)
+
     def test_git_rejects_indirections_before_subprocess_or_config_mutation(self):
         outside = Path(self.tmp.name) / 'outside.git'
         outside.mkdir()

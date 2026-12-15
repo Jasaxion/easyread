@@ -6,6 +6,7 @@ import hashlib
 import mimetypes
 import os
 from pathlib import Path, PurePosixPath
+import re
 import shutil
 import stat
 import uuid
@@ -21,6 +22,9 @@ MAX_FILE = 200 * 1024 * 1024
 REVISION_DIR = '.easyread-revisions'
 MAX_REVISION_ENTRIES = 300
 MAX_REVISION_BYTES = 200 * 1024 * 1024
+KEEP_CLEAN_REVISIONS = 3
+_CLEAN_REVISION_RE = re.compile(r'^clean-([0-9a-f]{64})-[0-9a-f]+$')
+_LEGACY_REVISION_RE = re.compile(r'^[0-9a-f]{32}$')
 
 
 def relative(value, *, empty=False):
@@ -193,14 +197,7 @@ def publish(file, content, mode=0o644):
             os.unlink(tmp, **kwargs)
 
 
-def revision_folder(root, required):
-    base = target(root, REVISION_DIR)
-    with directory(root) as parent:
-        name, kwargs = at(base, parent)
-        try:
-            os.mkdir(name, mode=0o700, **kwargs)
-        except FileExistsError:
-            target(root, REVISION_DIR, missing=False)
+def _scan_revisions(base):
     count, size = 0, 0
     for folder, dirs, names in os.walk(base, followlinks=False):
         for name in dirs + names:
@@ -208,11 +205,128 @@ def revision_folder(root, required):
             count += 1
             size += st.st_size if stat.S_ISREG(st.st_mode) else 0
             if stat.S_ISLNK(st.st_mode) or (stat.S_ISREG(st.st_mode) and st.st_nlink != 1):
-                raise WorkspaceError('Remove links from recovery revisions before saving', 409, 'file_conflict')
-            if count + 3 > MAX_REVISION_ENTRIES or size + required > MAX_REVISION_BYTES:
-                raise WorkspaceError('Recovery revision budget exhausted. Delete unneeded files in ' + REVISION_DIR + ' before saving.', 409, 'file_conflict')
+                raise WorkspaceError('Remove links from recovery revisions before saving', 409, 'revision_budget')
+    return count, size
+
+
+def _evictable_clean_revisions(base, current_expected=None):
+    candidates = []
+    legacy = []
+    try:
+        children = list(base.iterdir())
+    except OSError:
+        return []
+    for child in children:
+        try:
+            child_st = child.lstat()
+        except OSError:
+            continue
+        if not stat.S_ISDIR(child_st.st_mode):
+            continue
+        match = _CLEAN_REVISION_RE.fullmatch(child.name)
+        if match:
+            try:
+                names = os.listdir(child)
+                if names != ['disk']:
+                    continue
+                disk_path = child / 'disk'
+                disk_st = disk_path.lstat()
+                if not stat.S_ISREG(disk_st.st_mode) or disk_st.st_nlink != 1:
+                    continue
+                if version(disk_path) == match.group(1):
+                    candidates.append((child_st.st_mtime_ns, child, 2, disk_st.st_size, ('disk',)))
+            except (OSError, WorkspaceError):
+                continue
+        elif _LEGACY_REVISION_RE.fullmatch(child.name):
+            try:
+                names = sorted(os.listdir(child))
+                if names != ['disk', 'draft']:
+                    continue
+                disk_path, draft_path = child / 'disk', child / 'draft'
+                disk_st, draft_st = disk_path.lstat(), draft_path.lstat()
+                if not (stat.S_ISREG(disk_st.st_mode) and disk_st.st_nlink == 1
+                        and stat.S_ISREG(draft_st.st_mode) and draft_st.st_nlink == 1):
+                    continue
+                disk_hash, draft_hash = version(disk_path), version(draft_path)
+                if disk_hash and draft_hash:
+                    legacy.append((child_st.st_mtime_ns, child, disk_st.st_size + draft_st.st_size, disk_hash, draft_hash))
+            except (OSError, WorkspaceError):
+                continue
+    if legacy:
+        all_draft_hashes = {item[4] for item in legacy}
+        accepted_draft_hashes = {item[3] for item in legacy}
+        if isinstance(current_expected, str) and current_expected:
+            accepted_draft_hashes.add(current_expected)
+        for mtime_ns, child, byte_cost, disk_hash, draft_hash in legacy:
+            if disk_hash in all_draft_hashes and draft_hash in accepted_draft_hashes:
+                candidates.append((mtime_ns, child, 3, byte_cost, ('disk', 'draft')))
+    candidates.sort(key=lambda item: (item[0], item[1].name))
+    return candidates
+
+
+def _remove_revision_dir(base, folder, file_names):
+    try:
+        with directory(folder) as child_fd:
+            for fname in file_names:
+                name, kwargs = at(folder / fname, child_fd)
+                os.unlink(name, **kwargs)
+        with directory(base) as base_fd:
+            name, kwargs = at(folder, base_fd)
+            os.rmdir(name, **kwargs)
+        return True
+    except (OSError, WorkspaceError):
+        return False
+
+
+def _prune_clean_revisions(base, *, keep=KEEP_CLEAN_REVISIONS, reserve_entries=0, reserve_bytes=0, current_expected=None):
+    count, size = _scan_revisions(base)
+    over_budget = (reserve_entries and count + reserve_entries > MAX_REVISION_ENTRIES) or (reserve_bytes and size + reserve_bytes > MAX_REVISION_BYTES)
+    if not over_budget and count <= keep * 2:
+        return count, size
+    candidates = _evictable_clean_revisions(base, current_expected=current_expected)
+    remaining = len(candidates)
+    for _, folder, entry_cost, byte_cost, file_names in candidates:
+        need_space = (reserve_entries and count + reserve_entries > MAX_REVISION_ENTRIES) or (reserve_bytes and size + reserve_bytes > MAX_REVISION_BYTES)
+        if remaining <= keep and not need_space:
+            break
+        if _remove_revision_dir(base, folder, file_names):
+            count = max(0, count - entry_cost)
+            size = max(0, size - byte_cost)
+            remaining -= 1
+    return count, size
+
+
+def _finalize_clean_revision(recovery, expected):
+    """Drop redundant draft after a clean publish and rotate older unmodified snapshots."""
+    try:
+        with directory(recovery) as child_fd:
+            name, kwargs = at(recovery / 'draft', child_fd)
+            try:
+                os.unlink(name, **kwargs)
+            except FileNotFoundError:
+                pass
+        tagged = recovery.parent / f'clean-{expected}-{recovery.name[:16]}'
+        relocate(recovery, tagged)
+    except (OSError, WorkspaceError):
+        return
+    _prune_clean_revisions(recovery.parent, keep=KEEP_CLEAN_REVISIONS)
+
+
+def revision_folder(root, required, *, current_expected=None):
+    base = target(root, REVISION_DIR)
+    with directory(root) as parent:
+        name, kwargs = at(base, parent)
+        try:
+            os.mkdir(name, mode=0o700, **kwargs)
+        except FileExistsError:
+            target(root, REVISION_DIR, missing=False)
     if required > MAX_REVISION_BYTES or MAX_REVISION_ENTRIES < 3:
-        raise WorkspaceError('Recovery revision budget exhausted', 409, 'file_conflict')
+        raise WorkspaceError('Recovery revision budget exhausted', 409, 'revision_budget')
+    count, size = _prune_clean_revisions(
+        base, keep=KEEP_CLEAN_REVISIONS, reserve_entries=3, reserve_bytes=required, current_expected=current_expected,
+    )
+    if count + 3 > MAX_REVISION_ENTRIES or size + required > MAX_REVISION_BYTES:
+        raise WorkspaceError('Recovery revision budget exhausted. Delete unneeded files in ' + REVISION_DIR + ' before saving.', 409, 'revision_budget')
     folder = base / uuid.uuid4().hex
     with directory(base) as parent:
         name, kwargs = at(folder, parent)
@@ -243,7 +357,7 @@ def write(root, path, content, expected):
     if raw == original:
         return {"path": path, "version": expected}
     mode = stat.S_IMODE(file.stat().st_mode)
-    recovery = revision_folder(root, len(original) + len(raw))
+    recovery = revision_folder(root, len(original) + len(raw), current_expected=expected)
     disk, draft = recovery / 'disk', recovery / 'draft'
     publish(draft, raw, mode)
     # Not CAS: there is a brief absent-path window. Preserve the displaced inode
@@ -266,6 +380,7 @@ def write(root, path, content, expected):
                 pass
         rel = recovery.relative_to(root).as_posix()
         raise WorkspaceError(f'Save conflict: {exc}. Draft: {rel}/draft; displaced disk revision (if moved): {rel}/disk. Reload or save a copy.', 409, 'file_conflict') from None
+    _finalize_clean_revision(recovery, expected)
     return {"path": path, "version": hashlib.sha256(raw).hexdigest()}
 
 
