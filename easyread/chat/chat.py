@@ -9,9 +9,12 @@
 """
 from __future__ import annotations
 
+from contextlib import contextmanager
 import json
 import re
+import subprocess
 import threading
+import time
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -247,6 +250,11 @@ def stream(ecfg: dict, text: str, cwd: Path, cancel: threading.Event, on_model=N
         elif e == "agy":
             options = ecfg if selected else chat_tools.for_chat(ecfg)
             yield from _stream_agy(options["agy"], text, cwd, cancel, on_model, meter)
+        elif e == "pi":
+            options = ecfg if selected else chat_tools.for_chat(ecfg)
+            if on_model:
+                options["pi"]["_report_model"] = on_model
+            yield from engines.pi_cli.stream(options["pi"], text, cwd, images, cancel, on_model, meter)
         elif e == "openai":
             yield from openai_api.stream(ecfg["openai"], text, cancel, meter, images=images)
         else:  # codex 没有逐字输出，整段给；不拉起用户的 MCP 和用不到的功能（见 codex_lean）
@@ -254,8 +262,104 @@ def stream(ecfg: dict, text: str, cwd: Path, cancel: threading.Event, on_model=N
             if e in (*engines.agent_cli.ENGINES, "pi") and on_model:
                 options[e]["_report_model"] = on_model
             yield engines.run(options, text, cwd, images, cancel, meter)
+    except engines.OutputLimitReached:
+        raise
     except engines.EngineError as err:
         raise engines.EngineError(netcheck.explain(ecfg, str(err))) from None
+
+
+@contextmanager
+def _managed_stream_proc(proc, stdin_text: str, timeout: int, cancel):
+    done = threading.Event()
+    timed_out = threading.Event()
+    err_chunks: list[str] = []
+    err_len = 0
+    deadline = time.monotonic() + timeout
+
+    def write_stdin():
+        stream = getattr(proc, "stdin", None)
+        if stream is None:
+            return
+        try:
+            if stdin_text:
+                stream.write(stdin_text)
+                flush = getattr(stream, "flush", None)
+                if callable(flush):
+                    flush()
+        except (BrokenPipeError, OSError, ValueError):
+            pass
+        finally:
+            close = getattr(stream, "close", None)
+            if callable(close) and not getattr(stream, "closed", False):
+                try:
+                    close()
+                except (OSError, ValueError):
+                    pass
+
+    def drain_stderr():
+        nonlocal err_len
+        stream = getattr(proc, "stderr", None)
+        if stream is None:
+            return
+        try:
+            while True:
+                chunk = stream.read(4096)
+                if not chunk:
+                    break
+                err_chunks.append(chunk)
+                err_len += len(chunk)
+                while err_len > 16384 and len(err_chunks) > 1:
+                    err_len -= len(err_chunks.pop(0))
+        except (OSError, ValueError):
+            pass
+
+    def watch():
+        while not done.wait(0.2):
+            cancelled = cancel is not None and cancel.is_set()
+            if cancelled or time.monotonic() >= deadline:
+                if not cancelled:
+                    timed_out.set()
+                engines._kill_proc(proc)
+                return
+
+    stdin_thread = threading.Thread(target=write_stdin, daemon=True)
+    stderr_thread = threading.Thread(target=drain_stderr, daemon=True)
+    watch_thread = threading.Thread(target=watch, daemon=True)
+    stdin_thread.start()
+    stderr_thread.start()
+    watch_thread.start()
+
+    def stderr_tail() -> str:
+        stderr_thread.join(timeout=0.5)
+        return "".join(err_chunks)[-400:]
+
+    try:
+        yield stderr_tail, timed_out
+    finally:
+        done.set()
+        if proc.poll() is None:
+            engines._kill_proc(proc)
+        wait = getattr(proc, "wait", None)
+        if callable(wait):
+            try:
+                wait(timeout=1.0)
+            except TypeError:
+                wait()
+            except subprocess.TimeoutExpired:
+                pass
+        stdin_thread.join(timeout=1.0)
+        stderr_thread.join(timeout=1.0)
+        for thread, stream in ((stdin_thread, getattr(proc, "stdin", None)),
+                               (None, getattr(proc, "stdout", None)),
+                               (stderr_thread, getattr(proc, "stderr", None))):
+            if thread is not None and thread.is_alive():
+                continue
+            close = getattr(stream, "close", None)
+            if callable(close) and not getattr(stream, "closed", False):
+                try:
+                    close()
+                except (OSError, ValueError):
+                    pass
 
 
 def _stream_claude(c: dict, text: str, cwd: Path, cancel, on_model=None, meter=None) -> Iterator[str]:
@@ -263,6 +367,7 @@ def _stream_claude(c: dict, text: str, cwd: Path, cancel, on_model=None, meter=N
     exe = engines.claude_path(c)
     if not exe:
         raise engines.EngineError(tr("找不到 Claude Code 命令（先装好并登录 Claude Code）"))
+    timeout = int(c.get("timeout") or 1200)
     if c.get("_qa_policy") and c["_qa_policy"]["mode"] != "default":
         from ..engines import qa_capabilities
         selected = c["_qa_policy"]
@@ -280,7 +385,7 @@ def _stream_claude(c: dict, text: str, cwd: Path, cancel, on_model=None, meter=N
                 args += ["--model", c["model"]]
             if c.get("reasoning_effort"):
                 args += ["--effort", c["reasoning_effort"]]
-            yield from _stream_once(args, qa_text, cwd, cancel, on_model, meter)
+            yield from _stream_once(args, qa_text, cwd, cancel, on_model, meter, timeout)
         return
     args = [exe, "-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages",
             "--allowedTools", chat_tools.READ_TOOLS, "--disallowedTools", chat_tools.DENIED_TOOLS,
@@ -291,35 +396,23 @@ def _stream_claude(c: dict, text: str, cwd: Path, cancel, on_model=None, meter=N
         args += ["--effort", c["reasoning_effort"]]
     said = []
     try:
-        for piece in _stream_once(args + ["--tools", chat_tools.READ_TOOLS], text, cwd, cancel, on_model, meter):
+        for piece in _stream_once(args + ["--tools", chat_tools.READ_TOOLS], text, cwd, cancel, on_model, meter, timeout):
             said.append(piece)
             yield piece
     except engines.EngineError as e:
         if said or not engines.option_unknown(e):
             raise
         log.warning("Claude Code 不认 --tools，照旧调用：%s", str(e)[-300:])
-        yield from _stream_once(args, text, cwd, cancel, on_model, meter)
+        yield from _stream_once(args, text, cwd, cancel, on_model, meter, timeout)
 
 
-def _stream_once(args: list[str], text: str, cwd: Path, cancel, on_model=None, meter=None) -> Iterator[str]:
+def _stream_once(args: list[str], text: str, cwd: Path, cancel, on_model=None, meter=None, timeout: int = 1200) -> Iterator[str]:
     proc = engines._popen(args, cwd)
-    proc.stdin.write(text)
-    proc.stdin.close()
-    done = threading.Event()
-
-    def kill_on_cancel():
-        while not done.wait(0.2):
-            if cancel.is_set():
-                if proc.poll() is None:
-                    proc.kill()
-                return
-
-    threading.Thread(target=kill_on_cancel, daemon=True).start()
     got = False
     rate = None
-    try:
+    with _managed_stream_proc(proc, text, timeout, cancel) as (stderr_tail, timed_out):
         for line in proc.stdout:
-            if cancel.is_set():
+            if cancel is not None and cancel.is_set():
                 raise engines.Cancelled()
             try:
                 ev = json.loads(line)
@@ -342,13 +435,13 @@ def _stream_once(args: list[str], text: str, cwd: Path, cancel, on_model=None, m
                 if not got and ev.get("result"):
                     yield ev["result"]
                 return
-        err = proc.stderr.read()[-400:]
+        if cancel is not None and cancel.is_set():
+            raise engines.Cancelled()
+        if timed_out.is_set():
+            raise engines.EngineError(tr("超过 {n} 秒没有结果", n=timeout))
+        err = stderr_tail()
         if not got:
             raise engines.EngineError(err or tr("Claude Code 没有输出"))
-    finally:
-        if proc.poll() is None:
-            proc.kill()
-        done.set()  # 让 kill_on_cancel 线程退出
 
 
 def _stream_agy(c: dict, text: str, cwd: Path, cancel, on_model=None, meter=None) -> Iterator[str]:
@@ -360,22 +453,12 @@ def _stream_agy(c: dict, text: str, cwd: Path, cancel, on_model=None, meter=None
         raise engines.EngineError(tr("找不到 {name} 命令：{cmd}（先装好并登录）", name="Antigravity CLI", cmd=c.get("command") or "agy"))
     args = [exe, *agent_cli.build_args("agy", c)]
     proc = engines._popen(args, cwd)
-    proc.stdin.write(json.dumps({"event": "user", "message": {"content": text}}, ensure_ascii=False) + "\n")
-    proc.stdin.close()
-    done = threading.Event()
-
-    def kill_on_cancel():
-        while not done.wait(0.2):
-            if cancel.is_set():
-                if proc.poll() is None:
-                    proc.kill()
-                return
-
-    threading.Thread(target=kill_on_cancel, daemon=True).start()
+    timeout = int(c.get("timeout") or 1200)
+    payload = json.dumps({"event": "user", "message": {"content": text}}, ensure_ascii=False) + "\n"
     got = False
-    try:
+    with _managed_stream_proc(proc, payload, timeout, cancel) as (stderr_tail, timed_out):
         for line in proc.stdout:
-            if cancel.is_set():
+            if cancel is not None and cancel.is_set():
                 raise engines.Cancelled()
             try:
                 ev = json.loads(line)
@@ -410,12 +493,10 @@ def _stream_agy(c: dict, text: str, cwd: Path, cancel, on_model=None, meter=None
                 if not got and res.get("response"):
                     yield str(res["response"])
                 return
-        err = proc.stderr.read()[-400:]
-        if cancel.is_set():
+        if cancel is not None and cancel.is_set():
             raise engines.Cancelled()
+        if timed_out.is_set():
+            raise engines.EngineError(tr("超过 {n} 秒没有结果", n=timeout))
+        err = stderr_tail()
         if not got:
             raise engines.EngineError(tr("{name} 没有给出结果：{msg}", name="Antigravity CLI", msg=err or ""))
-    finally:
-        if proc.poll() is None:
-            proc.kill()
-        done.set()

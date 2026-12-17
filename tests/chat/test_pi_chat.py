@@ -7,7 +7,7 @@ from unittest.mock import Mock, patch
 
 from easyread.app import config
 from easyread.chat import chat, chat_models
-from easyread.engines import engines, qa_capabilities
+from easyread.engines import engines, pi_cli, qa_capabilities
 
 
 class PiChatTest(unittest.TestCase):
@@ -21,21 +21,38 @@ class PiChatTest(unittest.TestCase):
         before = copy.deepcopy(cfg)
         calls = []
         report = Mock()
+
+        def fake_stream(pi_cfg, *args):
+            calls.append(pi_cfg)
+            yield "ans"
+            yield "wer"
+
         with patch.object(chat.netcheck, "problem", return_value=None), \
-                patch.object(engines, "run", side_effect=lambda options, *args: calls.append(options) or "answer"):
+                patch.object(pi_cli, "stream", side_effect=fake_stream):
             for mid in ("lean", "full"):
                 options, _ = chat_models.engine_cfg(cfg, mid)
                 self.assertEqual(options["_qa_model_id"], mid)
                 self.assertNotIn("_qa_policy", options["pi"])
-                self.assertEqual(list(chat.stream(options, "question", Path("."), threading.Event(), report, qa=True)), ["answer"])
-        self.assertEqual(calls[0]["pi"]["_qa_policy"]["mode"], "default")
-        self.assertEqual(calls[0]["pi"]["reasoning_effort"], "off")
-        self.assertEqual(calls[1]["pi"]["_qa_policy"]["mode"], "full")
-        self.assertIs(calls[1]["pi"]["_report_model"], report)
-        translated = engines.for_translation(calls[1])
+                self.assertEqual(list(chat.stream(options, "question", Path("."), threading.Event(), report, qa=True)), ["ans", "wer"])
+        self.assertEqual(calls[0]["_qa_policy"]["mode"], "default")
+        self.assertEqual(calls[0]["reasoning_effort"], "off")
+        self.assertEqual(calls[1]["_qa_policy"]["mode"], "full")
+        self.assertIs(calls[1]["_report_model"], report)
+        translated = engines.for_translation({"engine": "pi", "_qa_model_id": "full", "pi": calls[1]})
         self.assertNotIn("_qa_policy", translated["pi"])
         self.assertNotIn("_qa_model_id", translated)
         self.assertEqual(cfg, before)
+
+    def test_pi_chat_streams_live_deltas_and_library_scope_stays_lean(self):
+        cfg = copy.deepcopy(config.DEFAULTS)
+        cfg.update(engine="pi", chat={"models": [{"id": "pi-main", "engine": "pi", "model": "one/shared"}]})
+        options, _ = chat_models.engine_cfg(cfg, "pi-main")
+        seen_run = []
+        with patch.object(chat.netcheck, "problem", return_value=None), \
+                patch.object(engines, "run", side_effect=lambda opts, *args: seen_run.append(opts) or "library answer"):
+            self.assertEqual(list(chat.stream(options, "question", Path("."), threading.Event(), qa=False, library_scope=True)),
+                             ["library answer"])
+        self.assertTrue(seen_run[0]["pi"]["lean"])
 
     def test_sanitize_preserves_pi_off_and_display_name(self):
         items = chat_models.sanitize([{"id": "pi-off", "engine": "pi", "model": "provider/model", "reasoning_effort": "off"}])
