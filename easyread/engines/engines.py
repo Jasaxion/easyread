@@ -12,9 +12,11 @@ import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import tempfile
 import threading
+import time
 from pathlib import Path
 
 from ..app.i18n import tr
@@ -140,7 +142,24 @@ def cli_path(engine: str, c: dict) -> str | None:
 def _popen(args: list[str], cwd: Path):
     return subprocess.Popen(args, cwd=str(cwd), stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                             text=True, encoding="utf-8", errors="replace", creationflags=_NO_WINDOW,
+                            start_new_session=os.name != "nt",
                             env=netcheck.proxy_env())
+
+
+def _kill_proc(proc) -> None:
+    if os.name != "nt":
+        pid = getattr(proc, "pid", None)
+        if isinstance(pid, int) and pid > 0:
+            try:
+                if os.getpgid(pid) == pid:
+                    os.killpg(pid, signal.SIGKILL)
+            except (ProcessLookupError, PermissionError, OSError):
+                pass
+    try:
+        if proc.poll() is None:
+            proc.kill()
+    except OSError:
+        pass
 
 
 def run_claude(c: dict, prompt: str, cwd: Path, cancel=None, meter=None) -> str:
@@ -299,15 +318,16 @@ def _communicate(proc, stdin_text: str, timeout: int, cancel) -> str:
 
     t = threading.Thread(target=talk, daemon=True)
     t.start()
-    waited = 0.0
+    deadline = time.monotonic() + timeout
     while t.is_alive():
         t.join(0.5)
-        waited += 0.5
         if cancel is not None and cancel.is_set():
-            proc.kill()
+            _kill_proc(proc)
+            t.join(1.0)
             raise Cancelled()
-        if waited > timeout:
-            proc.kill()
+        if time.monotonic() >= deadline:
+            _kill_proc(proc)
+            t.join(1.0)
             raise EngineError(tr("超过 {n} 秒没有结果", n=timeout))
     if proc.returncode not in (0, None) and not result.get("out"):
         raise EngineError((result.get("err") or "")[-500:] or tr("退出码 {code}", code=proc.returncode))

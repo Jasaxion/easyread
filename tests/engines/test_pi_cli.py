@@ -1,8 +1,10 @@
 """Pi one-shot arguments and native JSON protocol; no model service is called."""
+import io
 import json
 import subprocess
 import sys
 import threading
+import time
 import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
@@ -172,6 +174,152 @@ class PiProtocolTest(unittest.TestCase):
                     for stream in (proc.stdin, proc.stdout, proc.stderr):
                         if stream and not stream.closed:
                             stream.close()
+
+    def test_large_stdin_exceeding_pipe_buffer_with_slow_startup_does_not_deadlock(self):
+        script = (
+            "import json, sys, time; "
+            "time.sleep(0.35); "
+            "n = len(sys.stdin.read().encode('utf-8')); "
+            "ans = f'bytes={n}'; "
+            "print(json.dumps({'type': 'message_update', 'assistantMessageEvent': {'type': 'text_delta', 'delta': ans}}), flush=True); "
+            "print(json.dumps({'type': 'message_end', 'message': {'role': 'assistant', 'provider': 'p', 'model': 'm', "
+            "'content': [{'type': 'text', 'text': ans}], 'stopReason': 'stop'}}), flush=True); "
+            "print(json.dumps({'type': 'agent_settled', 'aborted': False}), flush=True)"
+        )
+        payload = "a" * 262144  # 256 KiB (> 64 KiB Linux pipe capacity)
+
+        def spawn(*_args):
+            return subprocess.Popen([sys.executable, "-c", script],
+                                    stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                    text=True, encoding="utf-8")
+
+        with patch.object(pi_cli, "path", return_value="pi"), patch.object(engines, "_popen", side_effect=spawn):
+            self.assertEqual(pi_cli.run({"timeout": 10}, payload, Path(".")), "bytes=262144")
+            self.assertEqual("".join(pi_cli.stream({"timeout": 10}, payload, Path("."))), "bytes=262144")
+
+    def test_post_agent_settled_lingering_handle_is_reaped_gracefully(self):
+        script = (
+            "import json, sys, time; "
+            "sys.stdin.read(); "
+            "print(json.dumps({'type': 'message_update', 'assistantMessageEvent': {'type': 'text_delta', 'delta': 'settled answer'}}), flush=True); "
+            "print(json.dumps({'type': 'message_end', 'message': {'role': 'assistant', 'provider': 'p', 'model': 'm', "
+            "'content': [{'type': 'text', 'text': 'settled answer'}], 'stopReason': 'stop'}}), flush=True); "
+            "print(json.dumps({'type': 'agent_settled', 'aborted': False}), flush=True); "
+            "time.sleep(30)"
+        )
+        processes = []
+
+        def spawn(*_args):
+            proc = subprocess.Popen([sys.executable, "-c", script],
+                                    stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                    text=True, encoding="utf-8")
+            processes.append(proc)
+            return proc
+
+        try:
+            with patch.object(pi_cli, "SETTLE_GRACE", 0.2), \
+                    patch.object(pi_cli, "path", return_value="pi"), \
+                    patch.object(engines, "_popen", side_effect=spawn):
+                started = time.monotonic()
+                self.assertEqual(pi_cli.run({"timeout": 10}, "q", Path(".")), "settled answer")
+                self.assertEqual("".join(pi_cli.stream({"timeout": 10}, "q", Path("."))), "settled answer")
+                self.assertLess(time.monotonic() - started, 3.0)
+            for proc in processes:
+                self.assertIsNotNone(proc.poll())
+        finally:
+            for proc in processes:
+                if proc.poll() is None:
+                    proc.kill()
+                    proc.wait()
+
+    def test_early_nonzero_exit_with_large_stdin_surfaces_stderr_without_broken_pipe(self):
+        script = "import sys; sys.stderr.write('fatal extension error\\n'); sys.stderr.flush(); sys.exit(2)"
+        payload = "x" * 262144
+
+        def spawn(*_args):
+            return subprocess.Popen([sys.executable, "-c", script],
+                                    stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                    text=True, encoding="utf-8")
+
+        with patch.object(pi_cli, "path", return_value="pi"), patch.object(engines, "_popen", side_effect=spawn):
+            with self.assertRaisesRegex(engines.EngineError, "fatal extension error"):
+                pi_cli.run({"timeout": 10}, payload, Path("."))
+            with self.assertRaisesRegex(engines.EngineError, "fatal extension error"):
+                list(pi_cli.stream({"timeout": 10}, payload, Path(".")))
+
+    def test_stream_deltas_tool_turns_fallback_retry_and_terminal_errors(self):
+        class FakeProc:
+            def __init__(self, out, returncode=0, err=""):
+                self.stdin = io.StringIO()
+                self.stdout = io.StringIO(out)
+                self.stderr = io.StringIO(err)
+                self.returncode = returncode
+
+            def poll(self):
+                return self.returncode
+
+            def wait(self, timeout=None):
+                return self.returncode
+
+            def kill(self):
+                self.returncode = -9
+
+        def stream_events(output, returncode=0, cfg=None):
+            proc = FakeProc(output, returncode=returncode)
+            report = Mock()
+            meter = usage.Meter("pi")
+            with patch.object(pi_cli, "path", return_value="pi"), \
+                    patch.object(engines, "_popen", return_value=proc), \
+                    patch("easyread.chat.chat_models.remember") as remember:
+                chunks = list(pi_cli.stream(cfg if cfg is not None else {}, "q", Path("."), on_model=report, meter=meter))
+            return chunks, meter.snapshot(), report, remember
+
+        # Multi-turn toolUse + live text_delta streaming inserts clean paragraph break and does not duplicate message_end.
+        chunks, meter, report, remember = stream_events(wire(
+            {"type": "message_start", "message": {"role": "assistant", "provider": "gateway", "model": "vendor/model"}},
+            {"type": "message_update", "assistantMessageEvent": {"type": "thinking_delta", "delta": "secret"}},
+            {"type": "message_update", "assistantMessageEvent": {"type": "text_delta", "delta": "Checking paper."}},
+            message("Checking paper.", "toolUse"),
+            {"type": "message_end", "message": {"role": "toolResult", "usage": {"input": 3, "output": 1}}},
+            {"type": "compaction_end", "result": {"usage": {"input": 2, "output": 1}}},
+            {"type": "message_start", "message": {"role": "assistant", "provider": "gateway", "model": "vendor/model"}},
+            {"type": "message_update", "assistantMessageEvent": {"type": "text_delta", "delta": "Final "}},
+            {"type": "message_update", "assistantMessageEvent": {"type": "text_delta", "delta": "answer"}},
+            message("Final answer", "stop"),
+            {"type": "agent_settled", "aborted": False},
+        ))
+        self.assertEqual(chunks, ["Checking paper.", "\n\n", "Final ", "answer"])
+        self.assertEqual(meter["input"], 39)
+        self.assertEqual(meter["output"], 16)
+        report.assert_called_once_with("gateway/vendor/model")
+        remember.assert_called_once_with("last-default:pi", "gateway/vendor/model")
+
+        # message_end-only fixture without text_delta emits completed text once.
+        chunks, _, _, _ = stream_events(wire(message("fallback only", "stop"), {"type": "agent_settled", "aborted": False}),
+                                        cfg={"model": "gateway/vendor/model"})
+        self.assertEqual(chunks, ["fallback only"])
+
+        # Retry recovery before any text was yielded succeeds cleanly.
+        chunks, _, _, _ = stream_events(wire(
+            message("", "error", errorMessage="rate limit"),
+            {"type": "auto_retry_start"},
+            {"type": "message_update", "assistantMessageEvent": {"type": "text_delta", "delta": "recovered"}},
+            message("recovered", "stop"),
+            {"type": "agent_settled", "aborted": False},
+        ), cfg={"model": "gateway/vendor/model"})
+        self.assertEqual(chunks, ["recovered"])
+
+        # Terminal error, cancel, output limit, incomplete, unsettled, and nonzero exit raise as expected.
+        for reason, exception in [("error", engines.EngineError), ("aborted", engines.Cancelled),
+                                  ("length", engines.OutputLimitReached), ("toolUse", engines.EngineError)]:
+            with self.subTest(reason=reason), self.assertRaises(exception):
+                stream_events(wire(message("partial", reason), {"type": "agent_settled", "aborted": reason == "aborted"}),
+                              cfg={"model": "gateway/vendor/model"})
+        with self.assertRaises(engines.EngineError):
+            stream_events(wire(message("unsettled", "stop")), cfg={"model": "gateway/vendor/model"})
+        with self.assertRaises(engines.EngineError):
+            stream_events(wire(message("nonzero", "stop"), {"type": "agent_settled", "aborted": False}),
+                          returncode=1, cfg={"model": "gateway/vendor/model"})
 
 
 if __name__ == "__main__":

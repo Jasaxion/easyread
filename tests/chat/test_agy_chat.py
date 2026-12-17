@@ -2,6 +2,8 @@
 import copy
 import io
 import json
+import subprocess
+import sys
 import threading
 import unittest
 from pathlib import Path
@@ -108,6 +110,41 @@ class AgyChatStreamTest(unittest.TestCase):
         translated = engines.for_translation(cfg)
         self.assertNotIn("_chat", translated["agy"])
         self.assertTrue(translated["agy"]["lean"])
+
+    def test_large_stdin_early_exit_and_timeout_are_handled_cleanly(self):
+        processes = []
+
+        def spawn_script(script):
+            def _spawn(*_args):
+                proc = subprocess.Popen([sys.executable, "-c", script],
+                                        stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                        text=True, encoding="utf-8")
+                processes.append(proc)
+                return proc
+            return _spawn
+
+        try:
+            fail_script = "import sys; sys.stderr.write('agy startup error\\n'); sys.stderr.flush(); sys.exit(2)"
+            with patch.object(chat.netcheck, "problem", return_value=None), \
+                    patch.object(agent_cli, "path", return_value="/bin/agy"), \
+                    patch.object(engines, "_popen", side_effect=spawn_script(fail_script)):
+                with self.assertRaisesRegex(engines.EngineError, "agy startup error"):
+                    list(chat.stream(self._cfg(timeout=10), "z" * 200000, Path("."), threading.Event(), qa=True))
+
+            hang_script = "import time; time.sleep(20)"
+            with patch.object(chat.netcheck, "problem", return_value=None), \
+                    patch.object(agent_cli, "path", return_value="/bin/agy"), \
+                    patch.object(engines, "_popen", side_effect=spawn_script(hang_script)):
+                with self.assertRaisesRegex(engines.EngineError, "1"):
+                    list(chat.stream(self._cfg(timeout=1), "hi", Path("."), threading.Event(), qa=True))
+
+            for proc in processes:
+                self.assertIsNotNone(proc.poll())
+        finally:
+            for proc in processes:
+                if proc.poll() is None:
+                    proc.kill()
+                    proc.wait()
 
 
 if __name__ == "__main__":
